@@ -3,4 +3,9 @@
     &__title {
         margin: 0;
     }
+
+    &__reference {
+        display: block;
+        margin-top: var(--el-space-2);
+    }
 }

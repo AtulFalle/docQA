@@ -1,8 +1,29 @@
 <el-stack gap="6">
     <h1 class="el-text-h2 ask__title">Ask</h1>
-    <el-alert color="info" title="Answering is coming in M1 (query API)" />
 
-    <form (submit)="$event.preventDefault()">
+    @if (userOptions().length > 0) {
+        <el-stack gap="2" role="group" aria-labelledby="dev-user-label">
+            <span id="dev-user-label" class="el-text-muted">Ask as (local development users)</span>
+            <el-stack direction="row" gap="2" wrap>
+                @for (user of userOptions(); track user.subject) {
+                    <el-chip
+                        iconStart="user"
+                        [appearance]="currentUser() === user.subject ? 'filled' : 'outlined'"
+                        [ariaLabel]="'Ask as ' + user.label"
+                        (clicked)="chooseUser(user.subject)"
+                        >{{ user.label }}</el-chip
+                    >
+                }
+            </el-stack>
+            @if (needsUser()) {
+                <span class="el-text-muted">Choose a user to ask as.</span>
+            } @else {
+                <span class="el-text-muted">Asking as {{ currentUser() }}.</span>
+            }
+        </el-stack>
+    }
+
+    <form (submit)="$event.preventDefault(); ask()">
         <el-stack gap="2">
             <el-label htmlFor="question" required>Your question</el-label>
             <el-input
@@ -20,9 +41,44 @@
                     <el-form-error id="question-error" role="alert">{{ message }}</el-form-error>
                 }
             </el-stack>
-            <div>
-                <el-button type="submit" iconStart="paper-plane" disabled>Ask</el-button>
-            </div>
+            <el-stack direction="row" gap="2">
+                <el-button
+                    type="submit"
+                    iconStart="paper-plane"
+                    [disabled]="!canAsk()"
+                    [loading]="streaming()"
+                    loadingLabel="Answering"
+                    >Ask</el-button
+                >
+                @if (streaming()) {
+                    <el-button variant="secondary" iconStart="stop" (click)="stop()"
+                        >Stop</el-button
+                    >
+                }
+            </el-stack>
         </el-stack>
     </form>
+
+    <div aria-live="polite">
+        @switch (state().kind) {
+            @case ('streaming') {
+                <dq-answer-panel [streamingText]="streamedText()" />
+            }
+            @case ('answered') {
+                <dq-answer-panel [answer]="answer()" />
+            }
+            @case ('error') {
+                @if (failure(); as f) {
+                    <el-alert color="error" title="No answer">
+                        <span role="alert">{{ f.message }}</span>
+                        @if (f.requestId) {
+                            <span class="ask__reference"
+                                >Reference: <code>{{ f.requestId }}</code></span
+                            >
+                        }
+                    </el-alert>
+                }
+            }
+        }
+    </div>
 </el-stack>

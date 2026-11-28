@@ -12,8 +12,8 @@ test('navigates to Ask', async ({ page }) => {
         .getByRole('link', { name: 'Ask' })
         .click();
     await expect(page).toHaveURL(/\/ask$/);
-    await expect(page.getByText('Answering is coming in M1 (query API)')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Ask' })).toBeDisabled();
+    await expect(page.getByRole('heading', { name: 'Ask' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Ask', exact: true })).toBeDisabled();
 });
 
 test('unknown route shows the 404 page with a link home', async ({ page }) => {
