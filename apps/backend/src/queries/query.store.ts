@@ -13,10 +13,16 @@ export interface AnswerTimings {
     timeToFirstTokenMs?: number;
 }
 
+interface UnfinishedQuery {
+    status: 'pending' | 'failed';
+}
+interface FinishedQuery {
+    status: 'answered' | 'no_answer';
+    answer: QueryAnswer;
+}
+
 /** A stored query as an Idempotency-Key replay sees it. */
-export type StoredQuery =
-    | { status: 'pending' | 'failed' }
-    | { status: 'answered' | 'no_answer'; answer: QueryAnswer };
+export type StoredQuery = UnfinishedQuery | FinishedQuery;
 
 /**
  * The `queries` rows the backend owns (ADR 0006 §4.2): it creates the row, ai-api stores the
@@ -95,39 +101,41 @@ export class QueryStore {
     }
 
     /** A query of this user with its latest answer, for an Idempotency-Key replay. */
-    async load(principal: Principal, queryId: string): Promise<StoredQuery | undefined> {
-        return this.prisma.withTenant(
-            principal.tenantId,
-            async (tx): Promise<StoredQuery | undefined> => {
-                const query = await tx.query.findFirst({
-                    where: { id: queryId, userId: principal.userId },
-                    select: {
-                        status: true,
-                        answers: {
-                            orderBy: { createdAt: 'desc' },
-                            take: 1,
-                            include: { citations: { orderBy: { ordinal: 'asc' } } },
-                        },
-                    },
-                });
-                if (!query) return undefined;
-                const [answer] = query.answers;
-                const done = query.status === 'answered' || query.status === 'no_answer';
-                if (!answer || !done) {
-                    return { status: query.status === 'failed' ? 'failed' : 'pending' };
-                }
-                const titles = await documentTitles(
-                    tx,
-                    principal.tenantId,
-                    answer.citations.map((c) => c.documentId),
-                );
-                return {
-                    status: query.status === 'no_answer' ? 'no_answer' : 'answered',
-                    answer: storedAnswer(queryId, answer, titles),
-                };
-            },
+    load(principal: Principal, queryId: string): Promise<StoredQuery | undefined> {
+        return this.prisma.withTenant(principal.tenantId, (tx) =>
+            loadQuery(tx, principal, queryId),
         );
     }
+}
+
+async function loadQuery(
+    tx: Prisma.TransactionClient,
+    principal: Principal,
+    queryId: string,
+): Promise<StoredQuery | undefined> {
+    const query = await tx.query.findFirst({
+        where: { id: queryId, userId: principal.userId },
+        select: {
+            status: true,
+            answers: {
+                orderBy: { createdAt: 'desc' },
+                take: 1,
+                include: { citations: { orderBy: { ordinal: 'asc' } } },
+            },
+        },
+    });
+    if (!query) return undefined;
+    const [answer] = query.answers;
+    const done = query.status === 'answered' || query.status === 'no_answer';
+    if (!answer || !done) {
+        return { status: query.status === 'failed' ? 'failed' : 'pending' };
+    }
+    const documentIds = answer.citations.map((c) => c.documentId);
+    const titles = await documentTitles(tx, principal.tenantId, documentIds);
+    return {
+        status: query.status === 'no_answer' ? 'no_answer' : 'answered',
+        answer: storedAnswer(queryId, answer, titles),
+    };
 }
 
 type StoredAnswerRow = {

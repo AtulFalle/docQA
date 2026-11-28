@@ -4,11 +4,19 @@ import { type Env } from '../config/env';
 import { REDIS_CLIENT } from '../redis/redis.module';
 import { RedisClient } from '../redis/redis.client';
 
+interface NewClaim {
+    kind: 'new';
+}
+interface InProgressClaim {
+    kind: 'in_progress';
+}
+interface ExistingClaim {
+    kind: 'existing';
+    queryId: string;
+}
+
 /** Result of claiming an Idempotency-Key. */
-export type IdempotencyClaim =
-    | { kind: 'new' }
-    | { kind: 'in_progress' }
-    | { kind: 'existing'; queryId: string };
+export type IdempotencyClaim = NewClaim | InProgressClaim | ExistingClaim;
 
 const PENDING = 'pending';
 

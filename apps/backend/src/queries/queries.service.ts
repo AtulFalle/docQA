@@ -123,7 +123,6 @@ export class QueriesService {
             if ((await this.limits.claim(tenantId, userId, key)).kind !== 'new') this.inProgress();
             return false;
         }
-        if (stored.status === 'pending') return false;
         channel.open();
         channel.send('query', {
             queryId: claim.queryId,
