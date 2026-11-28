@@ -1,0 +1,20 @@
+# docQA product analytics (Discussion #164, D2): the views in the "analytics" schema, read with
+# the docqa_analytics role. That role can read those views and nothing else, so dashboards never
+# see question, answer or document text. Prometheus, Tempo and Loki come with the image.
+apiVersion: 1
+
+datasources:
+  - name: docQA analytics
+    type: grafana-postgresql-datasource
+    uid: docqa-analytics
+    url: postgres:5432
+    user: docqa_analytics
+    secureJsonData:
+      password: ${DOCQA_ANALYTICS_DB_PASSWORD}
+    jsonData:
+      database: docqa
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: false
+      maxOpenConns: 5
+    editable: false

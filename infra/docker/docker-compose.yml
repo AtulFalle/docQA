@@ -4,7 +4,8 @@
 # Containerised app too:    docker compose -f infra/docker/docker-compose.yml --profile app up -d --build
 #
 # Compose interpolates ${VAR} from infra/docker/.env (not the repo-root .env).
-# The Langfuse secrets below have local-only defaults; override them in infra/docker/.env if needed.
+# The Langfuse secrets and keys, and the analytics DB password, have local-only defaults;
+# override them in infra/docker/.env if needed.
 
 name: docqa
 
@@ -20,6 +21,8 @@ x-app-env: &app-env
   DOCQA_TEMPORAL_ADDRESS: temporal:7233
   DOCQA_OTEL_ENABLED: 'true'
   DOCQA_OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-lgtm:4317
+  # Export metrics every 10 s instead of the SDK default of 60 s, so dashboards move quickly.
+  OTEL_METRIC_EXPORT_INTERVAL: '10000'
 
 services:
   postgres:
@@ -32,7 +35,8 @@ services:
       - '5432:5432'
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      # Creates the temporal, temporal_visibility and langfuse databases on first init only.
+      # On first init only: the temporal, temporal_visibility and langfuse databases, and the
+      # docqa_analytics login Grafana uses.
       - ./postgres-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U docqa -d docqa']
@@ -128,12 +132,30 @@ services:
       SALT: ${LANGFUSE_SALT:-local-dev-salt-change-me}
       NEXTAUTH_URL: http://localhost:3001
       TELEMETRY_ENABLED: 'false'
+      # Headless init: the org, project, API keys and a login exist on first start, so ai-api
+      # can send traces without anyone clicking through the UI. Local values only.
+      LANGFUSE_INIT_ORG_ID: docqa
+      LANGFUSE_INIT_ORG_NAME: docQA
+      LANGFUSE_INIT_PROJECT_ID: docqa-local
+      LANGFUSE_INIT_PROJECT_NAME: docQA local
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-docqa-local}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-docqa-local}
+      LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_INIT_USER_EMAIL:-dev@docqa.local}
+      LANGFUSE_INIT_USER_NAME: docQA dev
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_INIT_USER_PASSWORD:-docqa-local-password}
     ports:
       - '3001:3000'
 
   otel-lgtm:
     # Grafana + Tempo (traces) + Loki (logs) + Prometheus (metrics) + OTel collector in one image.
     image: grafana/otel-lgtm:0.8.1
+    environment:
+      DOCQA_ANALYTICS_DB_PASSWORD: ${DOCQA_ANALYTICS_DB_PASSWORD:-docqa_analytics}
+    volumes:
+      # docQA dashboards and the analytics Postgres datasource, provisioned as code.
+      - ../grafana/provisioning/datasources/docqa.yaml:/otel-lgtm/grafana/conf/provisioning/datasources/docqa.yaml:ro
+      - ../grafana/provisioning/dashboards/docqa.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/docqa.yaml:ro
+      - ../grafana/dashboards:/otel-lgtm/docqa-dashboards:ro
     ports:
       - '3002:3000' # Grafana UI (host 3002; 3000 is the NestJS backend)
       - '4317:4317' # OTLP gRPC
@@ -208,6 +230,12 @@ services:
       # sample corpus from the in-memory fake stack until real ingestion lands (M2).
       DOCQA_INTERNAL_AUTH: dev_headers
       DOCQA_DEV_CORPUS_DIR: /corpus
+      # LLM traces. capture_content sends prompts and answers too; refused outside env=local.
+      DOCQA_LANGFUSE__ENABLED: 'true'
+      DOCQA_LANGFUSE__HOST: http://langfuse:3000
+      DOCQA_LANGFUSE__PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-docqa-local}
+      DOCQA_LANGFUSE__SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-docqa-local}
+      DOCQA_LANGFUSE__CAPTURE_CONTENT: 'true'
     volumes:
       - ../../eval/corpus/sample:/corpus:ro
     ports:

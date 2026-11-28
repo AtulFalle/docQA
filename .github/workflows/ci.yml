@@ -297,17 +297,17 @@ jobs:
         run: docker compose -f infra/docker/docker-compose.yml --profile app config -q
 
   observability:
-    name: observability (logs + traces end to end)
+    name: observability (logs, traces and analytics end to end)
     runs-on: ubuntu-latest
     needs: [lint, js]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Start backend, ai-api and the LGTM stack
+      - name: Start backend, ai-api, Langfuse and the LGTM stack
         run: |
           docker compose -f infra/docker/docker-compose.yml --profile app \
-            up -d --build postgres otel-lgtm backend-migrate ai-api backend
+            up -d --build postgres otel-lgtm langfuse backend-migrate ai-api backend
 
       - name: Wait for the backend
         run: |
@@ -320,6 +320,19 @@ jobs:
       - name: One request is traceable across services (Loki + Tempo)
         run: python3 -I infra/scripts/verify_observability.py --timeout 120
 
+      - name: Seed the sample corpus and wait for Langfuse
+        run: |
+          docker compose -f infra/docker/docker-compose.yml --profile app \
+            exec -T ai-api python -m docqa_ai_api.seed /corpus
+          for _ in $(seq 1 90); do
+            curl -fsS http://localhost:3001/api/public/health && exit 0
+            sleep 2
+          done
+          exit 1
+
+      - name: An answer reaches Langfuse, Prometheus and the Grafana analytics views
+        run: python3 -I infra/scripts/verify_analytics.py --timeout 180
+
       - name: Service logs on failure
         if: failure()
-        run: docker compose -f infra/docker/docker-compose.yml --profile app logs backend ai-api otel-lgtm --tail 200
+        run: docker compose -f infra/docker/docker-compose.yml --profile app logs backend ai-api otel-lgtm langfuse --tail 200

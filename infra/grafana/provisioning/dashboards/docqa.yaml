@@ -1,0 +1,13 @@
+# Dashboards under infra/grafana/dashboards, mounted at /otel-lgtm/docqa-dashboards.
+# Edit the JSON in the repo; changes made in the UI are not saved.
+apiVersion: 1
+
+providers:
+  - name: docQA
+    folder: docQA
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /otel-lgtm/docqa-dashboards
+      foldersFromFilesStructure: false
