@@ -142,6 +142,110 @@
         "summary": "Rate an answer to your own question (replaces an earlier rating)",
         "tags": ["feedback"]
       }
+    },
+    "/api/v1/queries": {
+      "query": {
+        "tags": ["queries"],
+        "operationId": "QueriesController_ask",
+        "summary": "Ask a question; the answer streams back as server-sent events",
+        "description": "HTTP QUERY (RFC 10008). Events, in order: `query` (QueryStartedEvent) once the question is stored, `delta` (AnswerDeltaEvent) with raw model text as it is written, then `done` (QueryAnswer) or `error` (ApiErrorResponse). A `: ping` comment is sent every 15 s.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "A retry with the same key replays the first answer.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{8,128}$"
+            }
+          },
+          {
+            "name": "X-Docqa-Dev-User",
+            "in": "header",
+            "required": false,
+            "description": "Seeded user to act as (AUTH_MODE=dev, local only).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskQuestionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer stream.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/QueryStartedEvent"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AnswerDeltaEvent"
+                    },
+                    {
+                      "$ref": "#/components/schemas/QueryAnswer"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ApiErrorResponse"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid question or Idempotency-Key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The same Idempotency-Key is still being answered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many questions; see Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "info": {
@@ -154,6 +258,60 @@
   "servers": [],
   "components": {
     "schemas": {
+      "AnswerCitation": {
+        "type": "object",
+        "properties": {
+          "ordinal": {
+            "type": "number"
+          },
+          "documentId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "documentTitle": {
+            "type": "string"
+          },
+          "documentVersionId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "chunkId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "pageStart": {
+            "type": "number"
+          },
+          "pageEnd": {
+            "type": "number"
+          },
+          "quote": {
+            "type": "string",
+            "description": "Up to 280 characters of the cited passage."
+          },
+          "score": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "ordinal",
+          "documentId",
+          "documentTitle",
+          "documentVersionId",
+          "chunkId",
+          "quote"
+        ],
+        "additionalProperties": false,
+        "description": "One source an answer cites. `ordinal` matches the `[n]` marker in the answer text."
+      },
+      "AnswerDeltaEvent": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": ["text"],
+        "additionalProperties": false,
+        "description": "`delta` event: raw model text as it is written. Citation markers are not checked yet."
+      },
       "ApiErrorResponse": {
         "type": "object",
         "properties": {
@@ -173,6 +331,18 @@
         "required": ["statusCode", "error", "message"],
         "additionalProperties": false,
         "description": "Error envelope returned by every backend endpoint on failure."
+      },
+      "AskQuestionRequest": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string",
+            "description": "1 to 2000 characters."
+          }
+        },
+        "required": ["question"],
+        "additionalProperties": false,
+        "description": "Body of `QUERY /api/v1/queries`. The reply is a server-sent event stream."
       },
       "DependencyChecks": {
         "type": "object",
@@ -278,6 +448,65 @@
         "required": ["status"],
         "additionalProperties": false,
         "description": "GET /api/v1/health — liveness."
+      },
+      "QueryAnswer": {
+        "type": "object",
+        "properties": {
+          "queryId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "answerId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "answer": {
+            "type": "string"
+          },
+          "abstained": {
+            "type": "boolean",
+            "description": "True when the documents the user may read do not answer the question."
+          },
+          "citations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnswerCitation"
+            }
+          },
+          "model": {
+            "type": "string"
+          },
+          "promptVersion": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "queryId",
+          "answerId",
+          "answer",
+          "abstained",
+          "citations",
+          "model",
+          "promptVersion"
+        ],
+        "additionalProperties": false,
+        "description": "`done` event: the checked answer. Clients replace the streamed text with `answer`."
+      },
+      "QueryStartedEvent": {
+        "type": "object",
+        "properties": {
+          "queryId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "replayed": {
+            "type": "boolean",
+            "description": "True when an earlier request with the same Idempotency-Key is being replayed."
+          }
+        },
+        "required": ["queryId", "requestId", "replayed"],
+        "additionalProperties": false,
+        "description": "`query` event: sent first, once the question is stored."
       },
       "ReadinessResponse": {
         "type": "object",

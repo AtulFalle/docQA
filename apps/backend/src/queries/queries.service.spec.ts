@@ -188,7 +188,8 @@ describe('QueriesService', () => {
         const { store, channel, ask, ai } = setup();
         ai.answer.mockImplementation(async function* () {
             channel.leave();
-            throw new DOMException('aborted', 'AbortError');
+            if (channel.closedByClient) throw new DOMException('aborted', 'AbortError');
+            yield { kind: 'delta', text: 'never sent' };
         });
         await ask();
         expect(channel.names()).toEqual(['query']);

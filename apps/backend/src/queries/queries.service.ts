@@ -5,9 +5,9 @@ import { PinoLogger } from 'nestjs-pino';
 import { type ApiErrorResponse, type QueryStartedEvent } from '@docqa/contracts';
 import { type Principal } from '../auth/principal';
 import { type Env } from '../config/env';
-import { AiAnswerStream, AiServiceError } from './ai-answer.stream';
+import { type AiAnswer, AiAnswerStream, AiServiceError } from './ai-answer.stream';
 import { QueryLimits } from './query-limits';
-import { QueryStore } from './query.store';
+import { type AnswerTimings, QueryStore } from './query.store';
 import { QueryMetrics, type QueryOutcome } from './queries.metrics';
 import { type SseChannel } from './sse-channel';
 
@@ -146,48 +146,42 @@ export class QueriesService {
         const abort = new AbortController();
         channel.onClientClose(() => abort.abort());
         const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(this.timeoutMs)]);
+        const events = this.ai.answer(input.question, input.principal, queryId, signal);
         let firstText: number | undefined;
         try {
-            for await (const event of this.ai.answer(
-                input.question,
-                input.principal,
-                queryId,
-                signal,
-            )) {
+            for await (const event of events) {
                 if (event.kind === 'delta') {
                     firstText ??= this.firstText(started);
                     channel.send('delta', { text: event.text });
-                } else if (event.kind === 'done') {
-                    const timings = {
+                    continue;
+                }
+                if (event.kind === 'done') {
+                    return await this.answered(input, queryId, channel, event.answer, {
                         latencyMs: performance.now() - started,
                         timeToFirstTokenMs: firstText,
-                    };
-                    const answer = await this.store.finish(
-                        input.principal,
-                        queryId,
-                        event.answer,
-                        timings,
-                    );
-                    channel.send('done', answer);
-                    return answer.abstained ? 'no_answer' : 'answered';
-                } else {
-                    channel.send('error', { ...event.error, requestId: input.requestId });
-                    return this.failed(input.principal, queryId, started, 'failed');
+                    });
                 }
+                channel.send('error', { ...event.error, requestId: input.requestId });
+                return await this.failed(input.principal, queryId, started, 'failed');
             }
-            channel.send(
-                'error',
-                streamError(
-                    502,
-                    'ai_service_error',
-                    'The answer stream ended early.',
-                    input.requestId,
-                ),
-            );
-            return this.failed(input.principal, queryId, started, 'failed');
+            const early = 'The answer stream ended early.';
+            channel.send('error', streamError(502, 'ai_service_error', early, input.requestId));
+            return await this.failed(input.principal, queryId, started, 'failed');
         } catch (err) {
             return this.handleFailure(err, input, queryId, channel, started);
         }
+    }
+
+    private async answered(
+        input: AskInput,
+        queryId: string,
+        channel: SseChannel,
+        aiAnswer: AiAnswer,
+        timings: AnswerTimings,
+    ): Promise<QueryOutcome> {
+        const answer = await this.store.finish(input.principal, queryId, aiAnswer, timings);
+        channel.send('done', answer);
+        return answer.abstained ? 'no_answer' : 'answered';
     }
 
     private firstText(started: number): number {

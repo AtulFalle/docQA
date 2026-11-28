@@ -1,4 +1,4 @@
-import { Socket, connect } from 'node:net';
+import { type Socket, connect } from 'node:net';
 
 /** A reply from Redis: simple and bulk strings, integers, nil, or arrays of those. */
 export type RedisReply = string | number | null | RedisReply[];

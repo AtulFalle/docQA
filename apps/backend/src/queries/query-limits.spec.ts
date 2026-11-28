@@ -11,25 +11,28 @@ class MemoryRedis {
     async command(...args: (string | number)[]): Promise<RedisReply> {
         this.commands.push(args);
         const [name, key, value, ...flags] = args.map(String);
-        switch (name) {
-            case 'INCR': {
-                const next = Number(this.store.get(key) ?? 0) + 1;
-                this.store.set(key, String(next));
-                return next;
-            }
-            case 'SET':
-                if (flags.includes('NX') && this.store.has(key)) return null;
-                if (flags.includes('XX') && !this.store.has(key)) return null;
-                this.store.set(key, value);
-                return 'OK';
-            case 'GET':
-                return this.store.get(key) ?? null;
-            case 'DEL':
-                return this.store.delete(key) ? 1 : 0;
-            default:
-                return 'OK';
-        }
+        const handler = this.handlers[name];
+        return handler ? handler(key, value, flags) : 'OK';
     }
+
+    private readonly handlers: Record<
+        string,
+        (key: string, value: string, flags: string[]) => RedisReply
+    > = {
+        INCR: (key) => {
+            const next = Number(this.store.get(key) ?? 0) + 1;
+            this.store.set(key, String(next));
+            return next;
+        },
+        SET: (key, value, flags) => {
+            if (flags.includes('NX') && this.store.has(key)) return null;
+            if (flags.includes('XX') && !this.store.has(key)) return null;
+            this.store.set(key, value);
+            return 'OK';
+        },
+        GET: (key) => this.store.get(key) ?? null,
+        DEL: (key) => (this.store.delete(key) ? 1 : 0),
+    };
 }
 
 function limits(perMinute = 2): { redis: MemoryRedis; limits: QueryLimits } {
