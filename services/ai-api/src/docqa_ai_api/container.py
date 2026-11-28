@@ -8,6 +8,7 @@ raise ``ConfigError`` at startup.
 
 from dataclasses import dataclass
 
+from docqa_ai_api.observability import AnswerMetrics, AnswerObserver, build_sink
 from docqa_ai_api.services.answering import Answerer
 from docqa_ai_api.services.indexing import Indexer
 from docqa_ai_api.services.retrieval import Retriever
@@ -44,9 +45,11 @@ class Container:
     retriever: Retriever
     indexer: Indexer
     answerer: Answerer
+    observer: AnswerObserver
 
     async def aclose(self) -> None:
-        """Release provider resources."""
+        """Release provider resources and send the Langfuse events still queued."""
+        await self.observer.aclose()
         await self.llm.aclose()
 
 
@@ -77,6 +80,12 @@ def build_container(settings: Settings) -> Container:
             parser=parser, chunker=chunker, embedder=embedder, vector_store=vector_store
         ),
         answerer=Answerer(retriever=retriever, llm=llm, settings=settings.answering),
+        observer=AnswerObserver(
+            sink=build_sink(settings.langfuse),
+            metrics=AnswerMetrics.create(),
+            capture_content=settings.langfuse.capture_content,
+            environment=settings.env,
+        ),
     )
 
 

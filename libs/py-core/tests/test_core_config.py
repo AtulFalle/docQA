@@ -148,6 +148,7 @@ def test_example_config_file_is_valid(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert s.plugins == []
     assert s.providers.llm.name == "fake"
+    assert s.langfuse.enabled is False
 
 
 def test_answering_defaults_and_nested_override(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -165,7 +166,12 @@ def test_dev_features_are_allowed_locally(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("setting", "value"), [("DOCQA_INTERNAL_AUTH", "dev_headers"), ("DOCQA_DEV_CORPUS_DIR", "/tmp")]
+    ("setting", "value"),
+    [
+        ("DOCQA_INTERNAL_AUTH", "dev_headers"),
+        ("DOCQA_DEV_CORPUS_DIR", "/tmp"),
+        ("DOCQA_LANGFUSE__CAPTURE_CONTENT", "true"),
+    ],
 )
 def test_dev_features_are_refused_outside_local(
     monkeypatch: pytest.MonkeyPatch, setting: str, value: str
@@ -173,4 +179,22 @@ def test_dev_features_are_refused_outside_local(
     monkeypatch.setenv("DOCQA_ENV", "prod")
     monkeypatch.setenv(setting, value)
     with pytest.raises(ConfigError, match="only allowed when env=local"):
+        get_settings()
+
+
+def test_langfuse_is_off_by_default_and_reads_nested_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert get_settings().langfuse.enabled is False
+    get_settings.cache_clear()
+    monkeypatch.setenv("DOCQA_LANGFUSE__ENABLED", "true")
+    monkeypatch.setenv("DOCQA_LANGFUSE__PUBLIC_KEY", "pk-lf-local")
+    monkeypatch.setenv("DOCQA_LANGFUSE__SECRET_KEY", "sk-lf-local")
+    langfuse = get_settings().langfuse
+    assert langfuse.enabled is True
+    assert langfuse.secret_key.get_secret_value() == "sk-lf-local"
+    assert "sk-lf-local" not in repr(langfuse)
+
+
+def test_langfuse_enabled_without_keys_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DOCQA_LANGFUSE__ENABLED", "true")
+    with pytest.raises(ConfigError, match="needs public_key and secret_key"):
         get_settings()

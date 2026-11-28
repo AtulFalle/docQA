@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -210,3 +211,68 @@ def test_stream_without_principal_is_401_before_streaming(client: TestClient) ->
 
     assert r.status_code == 401
     assert r.json()["error"] == "unauthenticated"
+
+
+class ListSink:
+    """Stands in for Langfuse: keeps the events the routes emit."""
+
+    def __init__(self) -> None:
+        self.events: list[dict[str, Any]] = []
+
+    def emit(self, events: list[dict[str, Any]]) -> None:
+        self.events.extend(events)
+
+    async def aclose(self) -> None:
+        return None
+
+    def traces(self) -> list[dict[str, Any]]:
+        return [item["body"] for item in self.events if item["type"] == "trace-create"]
+
+
+def observe(c: TestClient) -> ListSink:
+    sink = ListSink()
+    c.app.state.container.observer.sink = sink  # type: ignore[attr-defined]
+    return sink
+
+
+def test_query_sends_one_langfuse_trace_per_answer(client: TestClient) -> None:
+    sink = observe(client)
+
+    client.post(
+        "/v1/query",
+        json={"question": LEAVE_QUESTION},
+        headers={**headers(), "X-Request-ID": "req-lf"},
+    )
+
+    [trace] = sink.traces()
+    assert trace["metadata"]["outcome"] == "answered"
+    assert trace["metadata"]["request_id"] == "req-lf"
+    assert "sync" in trace["tags"]
+    assert {item["type"] for item in sink.events} == {
+        "trace-create",
+        "span-create",
+        "generation-create",
+    }
+
+
+def test_stream_sends_a_streamed_trace(client: TestClient) -> None:
+    sink = observe(client)
+
+    client.post("/v1/query/stream", json={"question": LEAVE_QUESTION}, headers=headers())
+
+    [trace] = sink.traces()
+    assert trace["metadata"]["streamed"] is True
+    assert "streamed" in trace["tags"]
+
+
+def test_failures_are_traced_as_errors_in_both_routes() -> None:
+    llm = ProviderSettings(name="fake", params={"fail_with": "unavailable"})
+    with TestClient(create_app(settings(providers=ProvidersSettings(llm=llm)))) as c:
+        sink = observe(c)
+        c.post("/v1/query", json={"question": LEAVE_QUESTION}, headers=headers())
+        c.post("/v1/query/stream", json={"question": LEAVE_QUESTION}, headers=headers())
+
+    outcomes = [
+        (trace["metadata"]["outcome"], trace["metadata"]["error"]) for trace in sink.traces()
+    ]
+    assert outcomes == [("error", "provider_unavailable"), ("error", "provider_unavailable")]
