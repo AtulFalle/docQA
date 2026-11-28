@@ -70,6 +70,78 @@
         "summary": "Build and runtime metadata",
         "tags": ["info"]
       }
+    },
+    "/api/v1/dev/users": {
+      "get": {
+        "operationId": "DevUsersController_list_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DevUser"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "Seeded users to act as (AUTH_MODE=dev, local only)",
+        "tags": ["dev"]
+      }
+    },
+    "/api/v1/answers/{answerId}/feedback": {
+      "put": {
+        "operationId": "FeedbackController_submit_v1",
+        "parameters": [
+          {
+            "name": "answerId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitFeedbackRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such answer of yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Rate an answer to your own question (replaces an earlier rating)",
+        "tags": ["feedback"]
+      }
     }
   },
   "info": {
@@ -82,6 +154,26 @@
   "servers": [],
   "components": {
     "schemas": {
+      "ApiErrorResponse": {
+        "type": "object",
+        "properties": {
+          "statusCode": {
+            "type": "number"
+          },
+          "error": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "required": ["statusCode", "error", "message"],
+        "additionalProperties": false,
+        "description": "Error envelope returned by every backend endpoint on failure."
+      },
       "DependencyChecks": {
         "type": "object",
         "additionalProperties": {
@@ -100,10 +192,64 @@
         },
         "description": "Per-dependency readiness, e.g. { database: { status: 'up' }, aiService: { status: 'down' } }."
       },
+      "DevUser": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "tenantId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "tenantName": {
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/UserRole"
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": ["subject", "displayName", "tenantId", "tenantName", "role", "groups"],
+        "additionalProperties": false,
+        "description": "A seeded user the web app can act as when the backend runs with AUTH_MODE=dev (local only). Sent back as the `X-Docqa-Dev-User` header."
+      },
+      "FeedbackRating": {
+        "type": "string",
+        "enum": ["up", "down"]
+      },
+      "FeedbackResponse": {
+        "type": "object",
+        "properties": {
+          "answerId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "rating": {
+            "$ref": "#/components/schemas/FeedbackRating"
+          },
+          "comment": {
+            "type": "string"
+          }
+        },
+        "required": ["answerId", "rating"],
+        "additionalProperties": false,
+        "description": "The stored rating."
+      },
       "HealthStatus": {
         "type": "string",
         "enum": ["ok", "error", "degraded", "shutting_down"],
         "description": "Overall health of a service."
+      },
+      "Id": {
+        "type": "string",
+        "description": "UUID primary key, as serialised by the backend (e.g. `\"0b6f…\"`)."
       },
       "InfoResponse": {
         "type": "object",
@@ -149,6 +295,25 @@
         "required": ["status", "info", "error"],
         "additionalProperties": false,
         "description": "GET /api/v1/health/ready — readiness of the backend and its dependencies."
+      },
+      "SubmitFeedbackRequest": {
+        "type": "object",
+        "properties": {
+          "rating": {
+            "$ref": "#/components/schemas/FeedbackRating"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Optional, up to 2000 characters."
+          }
+        },
+        "required": ["rating"],
+        "additionalProperties": false,
+        "description": "Body of `PUT /api/v1/answers/{answerId}/feedback`. Sending it again replaces the rating."
+      },
+      "UserRole": {
+        "type": "string",
+        "enum": ["member", "admin"]
       }
     }
   }

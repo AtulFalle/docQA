@@ -205,18 +205,16 @@ export function toQueryAnswer(
         abstained: answer.abstained,
         model: answer.model,
         promptVersion: answer.prompt_version,
-        citations: answer.citations.map(
-            (c): AnswerCitation => ({
-                ordinal: c.ordinal,
-                documentId: c.document_id,
-                documentTitle: titles.get(c.document_id) ?? UNTITLED,
-                documentVersionId: c.document_version_id,
-                chunkId: c.chunk_id,
-                ...optionalPages(c.page_start, c.page_end),
-                quote: c.quote ?? '',
-                ...(c.score !== null && c.score !== undefined && { score: c.score }),
-            }),
-        ),
+        citations: answer.citations.map((c) => ({
+            ordinal: c.ordinal,
+            documentId: c.document_id,
+            documentTitle: titles.get(c.document_id) ?? UNTITLED,
+            documentVersionId: c.document_version_id,
+            chunkId: c.chunk_id,
+            ...optionalPages(c.page_start, c.page_end),
+            quote: c.quote ?? '',
+            ...(c.score !== null && c.score !== undefined && { score: c.score }),
+        })),
     };
 }
 
