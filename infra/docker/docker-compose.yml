@@ -204,6 +204,12 @@ services:
     environment:
       <<: *app-env
       DOCQA_SERVICE_NAME: docqa-ai-api
+      # Local only (refused outside env=local): trust X-Docqa-* principal headers and serve the
+      # sample corpus from the in-memory fake stack until real ingestion lands (M2).
+      DOCQA_INTERNAL_AUTH: dev_headers
+      DOCQA_DEV_CORPUS_DIR: /corpus
+    volumes:
+      - ../../eval/corpus/sample:/corpus:ro
     ports:
       - '8001:8000' # internal AI service; exposed on the host for local debugging only
     depends_on:

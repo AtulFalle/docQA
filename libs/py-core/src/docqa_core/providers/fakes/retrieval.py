@@ -143,7 +143,9 @@ class InMemoryVectorStore:
 class LexicalReranker:
     """Scores each candidate by the share of distinct query words it contains (0..1).
 
-    Python's sort is stable, so candidates with equal scores keep their incoming order.
+    The chunk's section path counts as part of its text (a contextual header), so a heading
+    such as a candidate's name matches. Python's sort is stable, so candidates with equal scores
+    keep their incoming order.
     """
 
     async def rerank(
@@ -157,7 +159,8 @@ class LexicalReranker:
         require(limit >= 1, "limit must be at least 1")
         wanted = set(tokens(query))
         rescored = [
-            ScoredChunk(item.chunk, _coverage(wanted, item.chunk.text)) for item in candidates
+            ScoredChunk(item.chunk, _coverage(wanted, _with_header(item.chunk)))
+            for item in candidates
         ]
         rescored.sort(key=lambda item: -item.score)
         return rescored[:limit]
@@ -167,6 +170,10 @@ def _cosine(left: Sequence[float], right: Sequence[float]) -> float:
     dot = sum(a * b for a, b in zip(left, right, strict=True))
     norms = math.sqrt(sum(a * a for a in left)) * math.sqrt(sum(b * b for b in right))
     return dot / norms if norms else 0.0
+
+
+def _with_header(chunk: Chunk) -> str:
+    return " ".join((*chunk.section_path, chunk.text))
 
 
 def _coverage(wanted: set[str], text: str) -> float:

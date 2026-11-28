@@ -30,6 +30,7 @@ from docqa_core.domain.errors import (
     ProviderTimeoutError,
     ProviderUnavailableError,
     RateLimitedError,
+    UnauthenticatedError,
     UnsupportedMediaTypeError,
 )
 from docqa_core.domain.llm import FinishReason, LLMRequest, LLMResponse, Message, Role, Usage
@@ -60,6 +61,7 @@ __all__ = [
     "RateLimitedError",
     "Role",
     "ScoredChunk",
+    "UnauthenticatedError",
     "UnsupportedMediaTypeError",
     "Usage",
     "group_principal",

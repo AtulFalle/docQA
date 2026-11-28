@@ -2,6 +2,7 @@
 
 from docqa_core.config.settings import (
     CONFIG_FILE_ENV,
+    AnsweringSettings,
     ProviderSettings,
     ProvidersSettings,
     Settings,
@@ -13,6 +14,7 @@ from docqa_core.config.yaml_file import interpolate, load_yaml_config
 
 __all__ = [
     "CONFIG_FILE_ENV",
+    "AnsweringSettings",
     "ProviderSettings",
     "ProvidersSettings",
     "Settings",

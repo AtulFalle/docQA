@@ -148,3 +148,29 @@ def test_example_config_file_is_valid(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert s.plugins == []
     assert s.providers.llm.name == "fake"
+
+
+def test_answering_defaults_and_nested_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DOCQA_ANSWERING__TOP_K", "3")
+    s = get_settings()
+    assert s.answering.top_k == 3
+    assert s.answering.candidates == 50
+    assert s.internal_auth == "signed_token"
+    assert s.dev_corpus_dir is None
+
+
+def test_dev_features_are_allowed_locally(tmp_path: Path) -> None:
+    s = Settings(_env_file=None, env="local", internal_auth="dev_headers", dev_corpus_dir=tmp_path)  # type: ignore[call-arg]
+    assert s.internal_auth == "dev_headers"
+
+
+@pytest.mark.parametrize(
+    ("setting", "value"), [("DOCQA_INTERNAL_AUTH", "dev_headers"), ("DOCQA_DEV_CORPUS_DIR", "/tmp")]
+)
+def test_dev_features_are_refused_outside_local(
+    monkeypatch: pytest.MonkeyPatch, setting: str, value: str
+) -> None:
+    monkeypatch.setenv("DOCQA_ENV", "prod")
+    monkeypatch.setenv(setting, value)
+    with pytest.raises(ConfigError, match="only allowed when env=local"):
+        get_settings()
