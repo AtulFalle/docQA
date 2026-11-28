@@ -111,17 +111,14 @@ export class QueriesService {
         const { tenantId, userId } = input.principal;
         const claim = await this.limits.claim(tenantId, userId, key);
         if (claim.kind === 'new') return false;
-        if (claim.kind === 'in_progress') this.inProgress();
-        const stored =
-            claim.kind === 'existing'
-                ? await this.store.load(input.principal, claim.queryId)
-                : undefined;
-        if (stored?.status === 'pending') this.inProgress();
-        if (claim.kind !== 'existing' || stored === undefined || stored.status === 'failed') {
+        if (claim.kind === 'in_progress') return this.inProgress();
+        const stored = await this.store.load(input.principal, claim.queryId);
+        if (stored?.status === 'pending') return this.inProgress();
+        if (stored === undefined || !('answer' in stored)) {
             // Nothing worth replaying: start over under the same key.
             await this.limits.release(tenantId, userId, key);
-            if ((await this.limits.claim(tenantId, userId, key)).kind !== 'new') this.inProgress();
-            return false;
+            const again = await this.limits.claim(tenantId, userId, key);
+            return again.kind === 'new' ? false : this.inProgress();
         }
         channel.open();
         channel.send('query', {
