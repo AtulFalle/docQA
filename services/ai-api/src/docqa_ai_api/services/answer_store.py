@@ -58,8 +58,9 @@ class AnswerStore:
             await set_tenant_context(
                 session, principal.tenant_id, user_id=principal.user_id, request_id=request_id
             )
-            owner = (await session.execute(_QUERY_OWNER, {"q": query_id})).scalar_one_or_none()
-            if owner is None or UUID(str(owner)) != principal.user_id:
+            result = await session.execute(_QUERY_OWNER, {"q": query_id})
+            owner: object = result.scalar_one_or_none()
+            if not isinstance(owner, UUID) or owner != principal.user_id:
                 raise NotFoundError("query not found")
             answer_id = await self._insert_answer(session, answer, principal, query_id)
             await self._insert_citations(session, answer, principal, answer_id)
