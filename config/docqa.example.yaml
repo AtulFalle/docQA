@@ -33,7 +33,7 @@ providers:
 # and answer text too, and is refused unless env is local.
 langfuse:
   enabled: false
-  host: "${LANGFUSE_HOST:-http://localhost:3001}"
-  public_key: "${LANGFUSE_PUBLIC_KEY:-}"
-  secret_key: "${LANGFUSE_SECRET_KEY:-}"
+  host: '${LANGFUSE_HOST:-http://localhost:3001}'
+  public_key: '${LANGFUSE_PUBLIC_KEY:-}'
+  secret_key: '${LANGFUSE_SECRET_KEY:-}'
   capture_content: false
