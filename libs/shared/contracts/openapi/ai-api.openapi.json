@@ -135,6 +135,19 @@
         "additionalProperties": false,
         "description": "A question to answer from the documents the caller may read.",
         "properties": {
+          "query_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The backend's queries row for this question. When set, the answer, its citations and usage are stored for it (ADR 0006 \u00a74.2).",
+            "title": "Query Id"
+          },
           "question": {
             "maxLength": 2000,
             "minLength": 1,
@@ -156,6 +169,19 @@
           "answer": {
             "title": "Answer",
             "type": "string"
+          },
+          "answer_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Id of the stored answer, when the request had a query_id.",
+            "title": "Answer Id"
           },
           "citations": {
             "items": {
@@ -376,6 +402,16 @@
             },
             "description": "No trusted principal on the request"
           },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "query_id is not a query of this user"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -428,6 +464,102 @@
           }
         },
         "summary": "Answer a question with citations",
+        "tags": ["v1"]
+      }
+    },
+    "/v1/query/stream": {
+      "post": {
+        "description": "Stream the answer: ``delta`` events while the model writes, then ``done`` or ``error``.",
+        "operationId": "query_stream_v1_query_stream_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QueryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {}
+            },
+            "description": "Server-sent events. `delta` (AnswerDeltaEvent) carries raw model text as it is written; `done` (QueryResponse) carries the checked answer and ends the stream; `error` (ErrorResponse) ends the stream when answering fails after it started."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No trusted principal on the request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "query_id is not a query of this user"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The model provider is rate limiting"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The model provider failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The model provider is unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The model provider timed out"
+          }
+        },
+        "summary": "Answer a question with citations, streamed as server-sent events",
         "tags": ["v1"]
       }
     }

@@ -143,3 +143,70 @@ def test_unknown_provider_fails_at_startup() -> None:
     app = create_app(settings(providers=ProvidersSettings(llm=ProviderSettings(name="gpt"))))
     with pytest.raises(ConfigError, match="unknown llm provider 'gpt'"), TestClient(app):
         pass
+
+
+def sse_events(body: str) -> list[tuple[str, dict[str, object]]]:
+    """Parse a text/event-stream body into (event, data) pairs."""
+    import json
+
+    events = []
+    for block in body.strip().split("\n\n"):
+        lines = dict(line.split(": ", 1) for line in block.splitlines() if ": " in line)
+        events.append((lines["event"], json.loads(lines["data"])))
+    return events
+
+
+def test_stream_sends_deltas_then_the_checked_answer(client: TestClient) -> None:
+    r = client.post("/v1/query/stream", json={"question": LEAVE_QUESTION}, headers=headers())
+
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/event-stream")
+    assert r.headers["cache-control"] == "no-cache"
+    events = sse_events(r.text)
+    *deltas, (last, done) = events
+    assert deltas
+    assert {name for name, _ in deltas} == {"delta"}
+    streamed = "".join(str(data["text"]) for _, data in deltas)
+    assert last == "done"
+    assert done["answer"] == streamed
+    assert done["abstained"] is False
+    assert done["citations"][0]["document_id"] == str(dev_document_id(TENANT, "policy_leave"))
+
+
+def test_stream_abstains_for_another_tenant_without_deltas(client: TestClient) -> None:
+    r = client.post(
+        "/v1/query/stream",
+        json={"question": LEAVE_QUESTION},
+        headers=headers(tenant="other_tenant"),
+    )
+
+    [(name, done)] = sse_events(r.text)
+    assert name == "done"
+    assert done["abstained"] is True
+
+
+def test_stream_reports_a_provider_failure_as_an_error_event() -> None:
+    llm = ProviderSettings(name="fake", params={"fail_with": "unavailable"})
+    with TestClient(create_app(settings(providers=ProvidersSettings(llm=llm)))) as c:
+        r = c.post(
+            "/v1/query/stream",
+            json={"question": LEAVE_QUESTION},
+            headers={**headers(), "X-Request-ID": "req-9"},
+        )
+
+    assert r.status_code == 200
+    [(name, error)] = sse_events(r.text)
+    assert name == "error"
+    assert error == {
+        "statusCode": 503,
+        "error": "provider_unavailable",
+        "message": "The AI service could not complete the request.",
+        "requestId": "req-9",
+    }
+
+
+def test_stream_without_principal_is_401_before_streaming(client: TestClient) -> None:
+    r = client.post("/v1/query/stream", json={"question": LEAVE_QUESTION})
+
+    assert r.status_code == 401
+    assert r.json()["error"] == "unauthenticated"

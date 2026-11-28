@@ -84,6 +84,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    '/v1/query/stream': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer a question with citations, streamed as server-sent events
+         * @description Stream the answer: ``delta`` events while the model writes, then ``done`` or ``error``.
+         */
+        post: operations['query_stream_v1_query_stream_post'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -160,6 +180,11 @@ export interface components {
          * @description A question to answer from the documents the caller may read.
          */
         QueryRequest: {
+            /**
+             * Query Id
+             * @description The backend's queries row for this question. When set, the answer, its citations and usage are stored for it (ADR 0006 §4.2).
+             */
+            query_id?: string | null;
             /** Question */
             question: string;
         };
@@ -172,6 +197,11 @@ export interface components {
             abstained: boolean;
             /** Answer */
             answer: string;
+            /**
+             * Answer Id
+             * @description Id of the stored answer, when the request had a query_id.
+             */
+            answer_id?: string | null;
             /** Citations */
             citations: components['schemas']['CitationResponse'][];
             /**
@@ -327,6 +357,102 @@ export interface operations {
             };
             /** @description No trusted principal on the request */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description query_id is not a query of this user */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['HTTPValidationError'];
+                };
+            };
+            /** @description The model provider is rate limiting */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description The model provider failed */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description The model provider is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description The model provider timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    query_stream_v1_query_stream_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['QueryRequest'];
+            };
+        };
+        responses: {
+            /** @description Server-sent events. `delta` (AnswerDeltaEvent) carries raw model text as it is written; `done` (QueryResponse) carries the checked answer and ends the stream; `error` (ErrorResponse) ends the stream when answering fails after it started. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'text/event-stream': unknown;
+                };
+            };
+            /** @description No trusted principal on the request */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description query_id is not a query of this user */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

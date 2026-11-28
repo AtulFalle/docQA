@@ -76,6 +76,13 @@ class LLMRequest:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class LLMDelta:
+    """A piece of the reply while it is being written."""
+
+    text: str
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class LLMResponse:
     """The model's reply, with the model that wrote it and what the call used."""

@@ -33,7 +33,15 @@ from docqa_core.domain.errors import (
     UnauthenticatedError,
     UnsupportedMediaTypeError,
 )
-from docqa_core.domain.llm import FinishReason, LLMRequest, LLMResponse, Message, Role, Usage
+from docqa_core.domain.llm import (
+    FinishReason,
+    LLMDelta,
+    LLMRequest,
+    LLMResponse,
+    Message,
+    Role,
+    Usage,
+)
 
 __all__ = [
     "TENANT_PRINCIPAL",
@@ -47,6 +55,7 @@ __all__ = [
     "Document",
     "FinishReason",
     "InvalidInputError",
+    "LLMDelta",
     "LLMRequest",
     "LLMResponse",
     "Message",

@@ -11,7 +11,7 @@ from docqa_core.domain.errors import (
     ProviderUnavailableError,
     RateLimitedError,
 )
-from docqa_core.domain.llm import FinishReason, LLMRequest, LLMResponse, Role, Usage
+from docqa_core.domain.llm import FinishReason, LLMDelta, LLMRequest, LLMResponse, Role, Usage
 from docqa_core.providers.llm import llms
 from docqa_core.value_sets import UsageKind
 
@@ -87,12 +87,13 @@ class FakeLLM:
             finish_reason=FinishReason.LENGTH if truncated else FinishReason.STOP,
         )
 
-    async def stream(self, request: LLMRequest) -> AsyncIterator[str]:
-        """Yield the reply word by word; the pieces join back to ``generate``'s text."""
+    async def stream(self, request: LLMRequest) -> AsyncIterator[LLMDelta | LLMResponse]:
+        """Yield the reply word by word, then the full response with usage."""
         response = await self.generate(request)
         words = response.text.split(" ")
         for index, word in enumerate(words):
-            yield word if index == len(words) - 1 else f"{word} "
+            yield LLMDelta(word if index == len(words) - 1 else f"{word} ")
+        yield response
 
     async def aclose(self) -> None:
         """Mark the fake closed. Later calls fail as if the provider were gone."""

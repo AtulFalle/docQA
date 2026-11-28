@@ -42,6 +42,13 @@ class QueryRequest(BaseModel):
     question: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_QUESTION_CHARS)
     ]
+    query_id: UUID | None = Field(
+        default=None,
+        description=(
+            "The backend's queries row for this question. When set, the answer, its citations"
+            " and usage are stored for it (ADR 0006 §4.2)."
+        ),
+    )
 
 
 class CitationResponse(BaseModel):
@@ -79,9 +86,12 @@ class QueryResponse(BaseModel):
     citations: list[CitationResponse]
     model: str = Field(description="Model that wrote the answer; 'none' when it abstained early.")
     prompt_version: str
+    answer_id: UUID | None = Field(
+        default=None, description="Id of the stored answer, when the request had a query_id."
+    )
 
     @classmethod
-    def from_answer(cls, answer: Answer) -> Self:
+    def from_answer(cls, answer: Answer, *, answer_id: UUID | None = None) -> Self:
         """Build the response model from a domain answer."""
         return cls(
             answer=answer.text,
@@ -89,7 +99,14 @@ class QueryResponse(BaseModel):
             citations=[CitationResponse.from_citation(c) for c in answer.citations],
             model=answer.model,
             prompt_version=answer.prompt_version,
+            answer_id=answer_id,
         )
+
+
+class AnswerDeltaEvent(BaseModel):
+    """Data of a ``delta`` stream event: raw model text, citation markers not yet checked."""
+
+    text: str
 
 
 class ErrorResponse(BaseModel):

@@ -8,7 +8,13 @@ COMMITTED = Path(__file__).parents[3] / "libs/shared/contracts/openapi/ai-api.op
 
 def test_openapi_documents_every_route_with_a_schema() -> None:
     doc = build_openapi()
-    assert set(doc["paths"]) == {"/healthz", "/readyz", "/v1/info", "/v1/query"}
+    assert set(doc["paths"]) == {
+        "/healthz",
+        "/readyz",
+        "/v1/info",
+        "/v1/query",
+        "/v1/query/stream",
+    }
     schemas = doc["components"]["schemas"]
     assert {
         "LivenessResponse",
@@ -45,3 +51,11 @@ def test_query_documents_its_error_envelope() -> None:
     assert responses["401"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/ErrorResponse"
     }
+
+
+def test_query_stream_documents_its_event_stream() -> None:
+    post = build_openapi()["paths"]["/v1/query/stream"]["post"]
+    ok = post["responses"]["200"]
+    assert "text/event-stream" in ok["content"]
+    assert "delta" in ok["description"]
+    assert "done" in ok["description"]
