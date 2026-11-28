@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help dev backend db-migrate db-migrate-dev js-check e2e format check lint-imports deps-check audit setup up down logs ps up-app ai-api worker lint fmt typecheck test test-unit eval-validate docker-build contracts contracts-check verify-observability clean
+.PHONY: help dev backend db-migrate db-migrate-dev seed js-check e2e format check lint-imports deps-check audit setup up down logs ps up-app ai-api worker lint fmt typecheck test test-unit eval-validate docker-build contracts contracts-check verify-observability clean
 
 COMPOSE = docker compose -f infra/docker/docker-compose.yml
 
@@ -42,6 +42,9 @@ backend: ## Run the NestJS backend only (:3000)
 
 db-migrate: ## Apply Prisma migrations (apps/backend/prisma)
 	pnpm db:migrate
+
+seed: ## Load the sample corpus into Postgres as the dev tenant (DOCQA_ENV=local; replaces it)
+	uv run python -m docqa_ai_api.seed eval/corpus/sample
 
 db-migrate-dev: ## Create a new Prisma migration from schema changes
 	pnpm db:migrate:dev

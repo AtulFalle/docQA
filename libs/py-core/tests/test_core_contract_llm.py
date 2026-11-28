@@ -5,7 +5,7 @@ A provider is built with no parameters here, so every parameter needs a safe def
 
 import pytest
 
-from docqa_core.domain import LLMRequest, LLMResponse, Message, Role
+from docqa_core.domain import LLMDelta, LLMRequest, LLMResponse, Message, Role
 from docqa_core.providers import LLMProvider, llms
 from docqa_core.registry import import_plugins
 from docqa_core.value_sets import UsageKind
@@ -44,13 +44,15 @@ async def test_llm_contract_generate_returns_text_model_and_generation_usage(llm
     assert response.usage.output_tokens <= REQUEST.max_output_tokens
 
 
-async def test_llm_contract_stream_joins_to_the_generated_text(llm):
-    expected = (await llm.generate(REQUEST)).text
+async def test_llm_contract_stream_yields_deltas_then_the_final_response(llm):
+    events = [event async for event in llm.stream(REQUEST)]
 
-    pieces = [piece async for piece in llm.stream(REQUEST)]
-
-    assert pieces
-    assert "".join(pieces) == expected
+    *deltas, final = events
+    assert deltas
+    assert all(isinstance(delta, LLMDelta) for delta in deltas)
+    assert isinstance(final, LLMResponse)
+    assert "".join(delta.text for delta in deltas) == final.text
+    assert final.usage.model == final.model
 
 
 async def test_llm_contract_respects_a_small_output_limit(llm):

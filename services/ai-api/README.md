@@ -4,7 +4,11 @@ Internal AI service (FastAPI): retrieval and answer generation. It is called onl
 
 Run locally: `uvicorn docqa_ai_api.main:app --reload --port 8001` (compose publishes it on 8001).
 
-Endpoints: `/healthz`, `/readyz`, `/v1/info`, `POST /v1/query`.
+Endpoints: `/healthz`, `/readyz`, `/v1/info`, `POST /v1/query`, `POST /v1/query/stream`.
+
+- `POST /v1/query` returns the whole answer as JSON.
+- `POST /v1/query/stream` returns server-sent events: `delta` events with the model's raw text as it is written, then `done` with the checked answer (the same body as `/v1/query`). If answering fails after the stream started, the last event is `error` with the error envelope. Clients show the deltas, then replace them with `done`'s text, because citations are only checked and renumbered at the end.
+- With `query_id` in the body (the backend's `queries` row), ai-api stores the answer, its citations and usage (ADR 0006 §4.2) and returns `answer_id`. A query of another tenant or user is a 404.
 
 ## How a query is answered
 
@@ -15,6 +19,10 @@ Endpoints: `/healthz`, `/readyz`, `/v1/info`, `POST /v1/query`.
 - `Indexer`: parse, chunk, embed with the section path as a contextual header, replace the document's chunks.
 
 Errors use the backend's envelope (`statusCode`, `error`, `message`, `requestId`): 401 without a trusted principal, 429/502/503/504 for model provider failures. Server errors get a generic message.
+
+## Seeding Postgres
+
+`make seed` (or `python -m docqa_ai_api.seed eval/corpus/sample`) writes the dev tenant to Postgres: the eval seed users `u_hr_1` (hr), `u_legal_1` (legal) and `u_eng_1`, their groups, the six documents with ACLs, and their chunks. It uses the same parser, chunker and ids as the in-memory corpus, so every citation points at a real row. It replaces the dev tenant each time and only runs with `DOCQA_ENV=local`.
 
 ## Trying it locally
 

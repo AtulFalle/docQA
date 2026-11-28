@@ -24,6 +24,14 @@ DEV_NAMESPACE = uuid.UUID("4b0c2a0e-6c1a-5f8e-8d3b-2f6a1e9c7d40")
 ALL_GROUP = "all"
 MEDIA_TYPE = "text/markdown"
 
+# The eval seed users (eval/src/docqa_eval/dataset.py, SEED_USER_GROUPS) and the groups they
+# belong to. "all" is implicit: everyone in the tenant can read tenant-wide documents.
+DEV_USERS: dict[str, tuple[str, ...]] = {
+    "u_hr_1": ("hr",),
+    "u_legal_1": ("legal",),
+    "u_eng_1": (),
+}
+
 
 def dev_tenant_id(tenant: str) -> uuid.UUID:
     """Return the stable id of a corpus tenant name."""
@@ -50,6 +58,8 @@ class CorpusEntry:
     """One manifest entry, resolved to ids."""
 
     doc_id: str
+    tenant: str
+    groups: tuple[str, ...]
     path: Path
     document: Document
 
@@ -101,4 +111,10 @@ def _entry(directory: Path, doc_id: str, meta: object) -> CorpusEntry:
         title=title,
         acl_principals=principals,
     )
-    return CorpusEntry(doc_id=doc_id, path=path, document=document)
+    return CorpusEntry(
+        doc_id=doc_id,
+        tenant=tenant,
+        groups=tuple(sorted({str(group) for group in groups})),
+        path=path,
+        document=document,
+    )

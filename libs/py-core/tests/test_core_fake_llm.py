@@ -94,7 +94,7 @@ async def test_fake_llm_stream_fails_like_generate():
     llm = FakeLLM(fail_with="timeout")
 
     with pytest.raises(ProviderTimeoutError):
-        [piece async for piece in llm.stream(ask())]
+        [event async for event in llm.stream(ask())]
 
 
 async def test_fake_llm_with_latency_still_answers():
@@ -121,3 +121,10 @@ async def test_closed_fake_llm_refuses_calls_without_retry():
 def test_fake_llm_rejects_bad_configuration(params, message):
     with pytest.raises(ConfigError, match=message):
         llms.create("fake", **params)
+
+
+async def test_fake_llm_stream_ends_with_the_same_response_as_generate():
+    events = [event async for event in FakeLLM(reply="one two three").stream(ask())]
+
+    assert [event.text for event in events[:-1]] == ["one ", "two ", "three"]
+    assert events[-1] == await FakeLLM(reply="one two three").generate(ask())

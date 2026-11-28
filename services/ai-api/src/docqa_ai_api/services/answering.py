@@ -12,6 +12,7 @@ Rules from ``docs/engineering/rag-and-llm.md`` applied here:
 """
 
 import re
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
 from docqa_ai_api.services.retrieval import Retriever
@@ -19,7 +20,7 @@ from docqa_core.config import AnsweringSettings
 from docqa_core.domain.access import Principal
 from docqa_core.domain.answers import Answer, Citation
 from docqa_core.domain.documents import ScoredChunk
-from docqa_core.domain.llm import LLMRequest, Message, Role, Usage
+from docqa_core.domain.llm import LLMDelta, LLMRequest, LLMResponse, Message, Role, Usage
 from docqa_core.providers import LLMProvider
 
 PROMPT_VERSION = "answer_v1"
@@ -37,6 +38,20 @@ Rules:
 
 
 @dataclass(frozen=True, slots=True)
+class AnswerDelta:
+    """Raw model text as it is written. Citation markers in it are not checked yet."""
+
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class AnswerFinished:
+    """The checked answer: final text, renumbered citations, model and usage."""
+
+    answer: Answer
+
+
+@dataclass(frozen=True, slots=True)
 class Answerer:
     """Retrieval plus generation plus citation checking."""
 
@@ -46,37 +61,61 @@ class Answerer:
 
     async def answer(self, question: str, *, principal: Principal) -> Answer:
         """Answer ``question`` for ``principal`` from the documents they may read."""
+        sources = await self._sources(question, principal)
+        if not sources:
+            return _abstain()
+        response = await self.llm.generate(self._request(question, sources))
+        return _finish(response, sources)
+
+    async def stream(
+        self, question: str, *, principal: Principal
+    ) -> AsyncIterator[AnswerDelta | AnswerFinished]:
+        """Yield the model's text as it arrives, then the checked answer.
+
+        The deltas are the model's raw output; only ``AnswerFinished`` carries the checked,
+        renumbered citations, so clients replace the streamed text with it at the end.
+        """
+        sources = await self._sources(question, principal)
+        if not sources:
+            yield AnswerFinished(_abstain())
+            return
+        async for event in self.llm.stream(self._request(question, sources)):
+            if isinstance(event, LLMDelta):
+                yield AnswerDelta(event.text)
+            else:
+                yield AnswerFinished(_finish(event, sources))
+
+    async def _sources(self, question: str, principal: Principal) -> list[ScoredChunk]:
         sources = await self.retriever.retrieve(
             question,
             principal=principal,
             candidates=self.settings.candidates,
             top_k=self.settings.top_k,
         )
-        sources = [source for source in sources if source.score >= self.settings.min_score]
-        if not sources:
-            return _abstain()
-        response = await self.llm.generate(
-            LLMRequest(
-                messages=(
-                    Message(Role.SYSTEM, SYSTEM_PROMPT),
-                    Message(Role.USER, build_user_prompt(question, sources)),
-                ),
-                max_output_tokens=self.settings.max_output_tokens,
-            )
+        return [source for source in sources if source.score >= self.settings.min_score]
+
+    def _request(self, question: str, sources: list[ScoredChunk]) -> LLMRequest:
+        return LLMRequest(
+            messages=(
+                Message(Role.SYSTEM, SYSTEM_PROMPT),
+                Message(Role.USER, build_user_prompt(question, sources)),
+            ),
+            max_output_tokens=self.settings.max_output_tokens,
         )
-        text, cited = renumber_citations(response.text, len(sources))
-        if not cited or not text.strip():
-            return _abstain(model=response.model, usage=(response.usage,))
-        citations = tuple(
-            _citation(ordinal, sources[index]) for ordinal, index in enumerate(cited, 1)
-        )
-        return Answer(
-            text=text,
-            citations=citations,
-            model=response.model,
-            prompt_version=PROMPT_VERSION,
-            usage=(response.usage,),
-        )
+
+
+def _finish(response: LLMResponse, sources: list[ScoredChunk]) -> Answer:
+    text, cited = renumber_citations(response.text, len(sources))
+    if not cited or not text.strip():
+        return _abstain(model=response.model, usage=(response.usage,))
+    citations = tuple(_citation(ordinal, sources[index]) for ordinal, index in enumerate(cited, 1))
+    return Answer(
+        text=text,
+        citations=citations,
+        model=response.model,
+        prompt_version=PROMPT_VERSION,
+        usage=(response.usage,),
+    )
 
 
 def build_user_prompt(question: str, sources: list[ScoredChunk]) -> str:

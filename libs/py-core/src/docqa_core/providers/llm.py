@@ -3,7 +3,7 @@
 from collections.abc import AsyncIterator
 from typing import Protocol, runtime_checkable
 
-from docqa_core.domain.llm import LLMRequest, LLMResponse
+from docqa_core.domain.llm import LLMDelta, LLMRequest, LLMResponse
 from docqa_core.registry import Registry
 
 
@@ -18,8 +18,12 @@ class LLMProvider(Protocol):
     async def generate(self, request: LLMRequest) -> LLMResponse:
         """Return the whole reply at once, with the model name and usage."""
 
-    def stream(self, request: LLMRequest) -> AsyncIterator[str]:
-        """Yield the reply in pieces. Joined, the pieces equal ``generate``'s text."""
+    def stream(self, request: LLMRequest) -> AsyncIterator[LLMDelta | LLMResponse]:
+        """Yield the reply as ``LLMDelta`` pieces, then one final ``LLMResponse``.
+
+        The deltas joined equal the final response's text. The final response carries the
+        model and usage, so streamed calls are accounted for like ``generate``.
+        """
 
     async def aclose(self) -> None:
         """Release connections. Safe to call more than once."""

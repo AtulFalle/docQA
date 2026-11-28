@@ -57,21 +57,22 @@ def status_for(error: DocqaError) -> int:
     return SERVER_ERROR
 
 
-async def handle_domain_error(request: Request, exc: Exception) -> JSONResponse:
-    """Exception handler for ``DocqaError`` registered on the app."""
-    if not isinstance(exc, DocqaError):  # registered for DocqaError only
-        raise exc
+def envelope_for(exc: DocqaError, request_id: str | None) -> ErrorResponse:
+    """Build the error envelope for ``exc``; 5xx errors get a generic message."""
     status = status_for(exc)
     message = exc.message if status < SERVER_ERROR else SERVER_ERROR_MESSAGE
     get_logger(__name__).warning(
         "request.failed", error=exc.code, status=status, retryable=exc.retryable
     )
-    body = ErrorResponse(
-        status_code=status,
-        error=exc.code,
-        message=message,
-        request_id=request.headers.get(REQUEST_ID_HEADER),
-    )
+    return ErrorResponse(status_code=status, error=exc.code, message=message, request_id=request_id)
+
+
+async def handle_domain_error(request: Request, exc: Exception) -> JSONResponse:
+    """Exception handler for ``DocqaError`` registered on the app."""
+    if not isinstance(exc, DocqaError):  # registered for DocqaError only
+        raise exc
+    body = envelope_for(exc, request.headers.get(REQUEST_ID_HEADER))
+    status = body.status_code
     headers: dict[str, str] = {}
     if isinstance(exc, RateLimitedError) and exc.retry_after_s is not None:
         headers["Retry-After"] = str(math.ceil(exc.retry_after_s))
