@@ -29,6 +29,8 @@ CONTRACT_SETS: dict[str, tuple[str, type[enum.StrEnum]]] = {
     "PERMISSIONS": ("access/access.models.ts", models.Permission),
     "USER_ROLES": ("access/access.models.ts", models.UserRole),
     "MEMBERSHIP_SOURCES": ("access/access.models.ts", models.MembershipSource),
+    "QUERY_STATUSES": ("queries/query.models.ts", models.QueryStatus),
+    "FEEDBACK_RATINGS": ("queries/query.models.ts", models.FeedbackRating),
 }
 
 # CHECK constraint -> Python enum

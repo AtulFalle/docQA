@@ -3,7 +3,18 @@ import { type INestApplication } from '@nestjs/common';
 import { DocumentBuilder, type OpenAPIObject, SwaggerModule } from '@nestjs/swagger';
 
 /** Name of a model exported by @docqa/contracts. */
-export type ContractName = 'InfoResponse' | 'LivenessResponse' | 'ReadinessResponse';
+export type ContractName =
+    | 'AnswerDeltaEvent'
+    | 'ApiErrorResponse'
+    | 'AskQuestionRequest'
+    | 'DevUser'
+    | 'FeedbackResponse'
+    | 'InfoResponse'
+    | 'LivenessResponse'
+    | 'QueryAnswer'
+    | 'QueryStartedEvent'
+    | 'ReadinessResponse'
+    | 'SubmitFeedbackRequest';
 
 /**
  * Points a response at a model in @docqa/contracts. `make contracts` fills in

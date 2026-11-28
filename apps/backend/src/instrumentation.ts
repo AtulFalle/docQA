@@ -30,7 +30,10 @@ if (process.env['OTEL_ENABLED'] === 'true') {
             new BatchLogRecordProcessor({ exporter: new OTLPLogExporter({ url }) }),
         ],
         metricReaders: [
-            new PeriodicExportingMetricReader({ exporter: new OTLPMetricExporter({ url }) }),
+            new PeriodicExportingMetricReader({
+                exporter: new OTLPMetricExporter({ url }),
+                exportIntervalMillis: Number(process.env['OTEL_METRIC_EXPORT_INTERVAL'] ?? 60_000),
+            }),
         ],
         instrumentations: [
             getNodeAutoInstrumentations({
