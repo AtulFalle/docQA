@@ -1,0 +1,145 @@
+"""POST /v1/query over HTTP: the dev corpus, dev principal headers and error envelopes."""
+
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from docqa_ai_api.dev_corpus import dev_document_id, dev_group_id, dev_tenant_id, dev_user_id
+from docqa_ai_api.main import create_app
+from docqa_ai_api.security import GROUPS_HEADER, ROLE_HEADER, TENANT_HEADER, USER_HEADER
+from docqa_core.config import ProviderSettings, ProvidersSettings, Settings
+
+CORPUS = Path(__file__).resolve().parents[3] / "eval" / "corpus" / "sample"
+TENANT = "tenant_demo"
+LEAVE_QUESTION = "How many days of annual leave do employees get?"
+
+
+def settings(**overrides: object) -> Settings:
+    values: dict[str, object] = {
+        "database_url": "postgresql+psycopg://x:x@127.0.0.1:1/x",
+        "log_json": False,
+        "internal_auth": "dev_headers",
+        "dev_corpus_dir": CORPUS,
+        "_env_file": None,
+    }
+    values.update(overrides)
+    return Settings(**values)  # type: ignore[arg-type]
+
+
+def headers(*groups: str, tenant: str = TENANT, role: str = "member") -> dict[str, str]:
+    return {
+        TENANT_HEADER: str(dev_tenant_id(tenant)),
+        USER_HEADER: str(dev_user_id(tenant, "asha")),
+        GROUPS_HEADER: ",".join(str(dev_group_id(tenant, group)) for group in groups),
+        ROLE_HEADER: role,
+    }
+
+
+@pytest.fixture
+def client() -> Iterator[TestClient]:
+    with TestClient(create_app(settings())) as c:
+        yield c
+
+
+def test_query_answers_with_a_citation_to_the_leave_policy(client: TestClient) -> None:
+    r = client.post("/v1/query", json={"question": LEAVE_QUESTION}, headers=headers())
+
+    assert r.status_code == 200
+    body = r.json()
+    assert body["abstained"] is False
+    assert body["prompt_version"] == "answer_v1"
+    assert body["model"] == "fake-llm"
+    [citation] = body["citations"]
+    assert citation["ordinal"] == 1
+    assert citation["document_id"] == str(dev_document_id(TENANT, "policy_leave"))
+    assert citation["page_start"] >= 1
+    assert citation["quote"]
+
+
+def test_query_respects_group_acl(client: TestClient) -> None:
+    question = "How many years of Python experience does Priya Sharma have?"
+    resume = str(dev_document_id(TENANT, "resume_priya_sharma"))
+
+    hr = client.post("/v1/query", json={"question": question}, headers=headers("hr")).json()
+    legal = client.post("/v1/query", json={"question": question}, headers=headers("legal")).json()
+
+    assert resume in {c["document_id"] for c in hr["citations"]}
+    assert resume not in {c["document_id"] for c in legal["citations"]}
+
+
+def test_query_from_another_tenant_abstains(client: TestClient) -> None:
+    r = client.post(
+        "/v1/query", json={"question": LEAVE_QUESTION}, headers=headers(tenant="other_tenant")
+    )
+
+    assert r.status_code == 200
+    assert r.json()["abstained"] is True
+    assert r.json()["citations"] == []
+
+
+def test_query_without_principal_headers_is_401(client: TestClient) -> None:
+    r = client.post(
+        "/v1/query", json={"question": LEAVE_QUESTION}, headers={"X-Request-ID": "req-1"}
+    )
+
+    assert r.status_code == 401
+    assert r.json() == {
+        "statusCode": 401,
+        "error": "unauthenticated",
+        "message": "X-Docqa-Tenant-Id header is required",
+        "requestId": "req-1",
+    }
+
+
+def test_query_is_rejected_when_signed_tokens_are_configured() -> None:
+    with TestClient(create_app(settings(internal_auth="signed_token"))) as c:
+        r = c.post("/v1/query", json={"question": LEAVE_QUESTION}, headers=headers())
+
+    assert r.status_code == 401
+    assert r.json()["error"] == "unauthenticated"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"question": ""},
+        {"question": "   "},
+        {"question": "x" * 2001},
+        {"question": "q", "k": 1},
+        {},
+    ],
+)
+def test_query_rejects_invalid_bodies(client: TestClient, body: dict[str, object]) -> None:
+    assert client.post("/v1/query", json=body, headers=headers()).status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("fail_with", "status", "code"),
+    [
+        ("unavailable", 503, "provider_unavailable"),
+        ("timeout", 504, "provider_timeout"),
+        ("rate_limited", 429, "rate_limited"),
+        ("context_too_long", 422, "context_too_long"),
+    ],
+)
+def test_provider_failures_map_to_status_codes(fail_with: str, status: int, code: str) -> None:
+    llm = ProviderSettings(name="fake", params={"fail_with": fail_with})
+    app = create_app(settings(providers=ProvidersSettings(llm=llm)))
+
+    with TestClient(app) as c:
+        r = c.post("/v1/query", json={"question": LEAVE_QUESTION}, headers=headers())
+
+    assert r.status_code == status
+    assert r.json()["error"] == code
+    if status >= 500:
+        assert r.json()["message"] == "The AI service could not complete the request."
+
+
+def test_unknown_provider_fails_at_startup() -> None:
+    from docqa_core.domain import ConfigError
+
+    app = create_app(settings(providers=ProvidersSettings(llm=ProviderSettings(name="gpt"))))
+    with pytest.raises(ConfigError, match="unknown llm provider 'gpt'"), TestClient(app):
+        pass

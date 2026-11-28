@@ -64,10 +64,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    '/v1/query': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer a question with citations
+         * @description Answer from the documents the principal may read, citing them, or abstain.
+         */
+        post: operations['query_v1_query_post'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * CitationResponse
+         * @description One source of the answer. ``ordinal`` is the number used as ``[n]`` in the answer text.
+         */
+        CitationResponse: {
+            /**
+             * Chunk Id
+             * Format: uuid
+             */
+            chunk_id: string;
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /**
+             * Document Version Id
+             * Format: uuid
+             */
+            document_version_id: string;
+            /** Ordinal */
+            ordinal: number;
+            /** Page End */
+            page_end?: number | null;
+            /** Page Start */
+            page_start?: number | null;
+            /**
+             * Quote
+             * @description Start of the cited chunk's text.
+             */
+            quote?: string | null;
+            /** Score */
+            score?: number | null;
+        };
+        /**
+         * ErrorResponse
+         * @description Error envelope, the same shape as the backend's ``ApiErrorResponse``.
+         */
+        ErrorResponse: {
+            /**
+             * Error
+             * @description Stable error code, for example 'unauthenticated'.
+             */
+            error: string;
+            /** Message */
+            message: string;
+            /** Requestid */
+            requestId?: string | null;
+            /** Statuscode */
+            statusCode: number;
+        };
+        /** HTTPValidationError */
+        HTTPValidationError: {
+            /** Detail */
+            detail?: components['schemas']['ValidationError'][];
+        };
         /**
          * LivenessResponse
          * @description The process is up.
@@ -78,6 +154,33 @@ export interface components {
              * @constant
              */
             status: 'ok';
+        };
+        /**
+         * QueryRequest
+         * @description A question to answer from the documents the caller may read.
+         */
+        QueryRequest: {
+            /** Question */
+            question: string;
+        };
+        /**
+         * QueryResponse
+         * @description The answer with its citations, or an abstention when the documents do not answer it.
+         */
+        QueryResponse: {
+            /** Abstained */
+            abstained: boolean;
+            /** Answer */
+            answer: string;
+            /** Citations */
+            citations: components['schemas']['CitationResponse'][];
+            /**
+             * Model
+             * @description Model that wrote the answer; 'none' when it abstained early.
+             */
+            model: string;
+            /** Prompt Version */
+            prompt_version: string;
         };
         /**
          * ReadinessResponse
@@ -108,6 +211,19 @@ export interface components {
             service: string;
             /** Version */
             version: string;
+        };
+        /** ValidationError */
+        ValidationError: {
+            /** Context */
+            ctx?: Record<string, never>;
+            /** Input */
+            input?: unknown;
+            /** Location */
+            loc: (string | number)[];
+            /** Message */
+            msg: string;
+            /** Error Type */
+            type: string;
         };
     };
     responses: never;
@@ -183,6 +299,84 @@ export interface operations {
                 };
                 content: {
                     'application/json': components['schemas']['ServiceInfo'];
+                };
+            };
+        };
+    };
+    query_v1_query_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['QueryRequest'];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['QueryResponse'];
+                };
+            };
+            /** @description No trusted principal on the request */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['HTTPValidationError'];
+                };
+            };
+            /** @description The model provider is rate limiting */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description The model provider failed */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description The model provider is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description The model provider timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
                 };
             };
         };

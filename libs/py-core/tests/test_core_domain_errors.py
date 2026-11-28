@@ -17,6 +17,7 @@ from docqa_core.domain import (
     ProviderTimeoutError,
     ProviderUnavailableError,
     RateLimitedError,
+    UnauthenticatedError,
     UnsupportedMediaTypeError,
 )
 
@@ -28,6 +29,7 @@ from docqa_core.domain import (
         (InvalidInputError, "invalid_input", False),
         (UnsupportedMediaTypeError, "unsupported_type", False),
         (NotFoundError, "not_found", False),
+        (UnauthenticatedError, "unauthenticated", False),
         (PermissionDeniedError, "permission_denied", False),
         (ConflictError, "conflict", False),
         (ConfigError, "config_error", False),

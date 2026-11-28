@@ -44,6 +44,12 @@ class NotFoundError(DocqaError):
     code = "not_found"
 
 
+class UnauthenticatedError(DocqaError):
+    """The caller did not prove who it is (missing or invalid identity)."""
+
+    code = "unauthenticated"
+
+
 class PermissionDeniedError(DocqaError):
     """The principal may not perform this action."""
 

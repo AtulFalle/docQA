@@ -139,3 +139,22 @@ async def test_reranker_scores_everything_zero_for_a_query_without_words():
 async def test_reranker_rejects_a_limit_below_one():
     with pytest.raises(InvalidInputError, match="at least 1"):
         await LexicalReranker().rerank("q", [], limit=0)
+
+
+async def test_reranker_counts_the_section_path_as_a_header():
+    named = Chunk(
+        id=uuid4(),
+        tenant_id=TENANT,
+        document_id=uuid4(),
+        document_version_id=uuid4(),
+        ordinal=0,
+        text="Backend engineer with 7 years of Python experience.",
+        section_path=("Priya Sharma", "Summary"),
+        acl_principals=("t",),
+    )
+
+    [result] = await LexicalReranker().rerank(
+        "Priya Sharma Python", [ScoredChunk(named, 0.0)], limit=1
+    )
+
+    assert result.score == pytest.approx(1.0)

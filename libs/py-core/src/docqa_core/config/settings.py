@@ -15,9 +15,17 @@ Sources, highest priority first:
 import os
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    SecretStr,
+    ValidationError,
+    model_validator,
+)
 from pydantic.fields import FieldInfo
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
@@ -49,6 +57,17 @@ class ProvidersSettings(BaseModel):
     chunker: ProviderSettings = Field(default_factory=ProviderSettings)
 
 
+class AnsweringSettings(BaseModel):
+    """How many candidates to retrieve, how many to answer from, and when to abstain."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    candidates: int = Field(default=50, ge=1, le=200)
+    top_k: int = Field(default=5, ge=1, le=20)
+    min_score: float = Field(default=0.3, ge=0.0, le=1.0)
+    max_output_tokens: int = Field(default=512, ge=16, le=8192)
+
+
 class Settings(BaseSettings):
     """Typed runtime configuration for all docQA services."""
 
@@ -74,6 +93,24 @@ class Settings(BaseSettings):
     otel_exporter_otlp_endpoint: str = "http://localhost:4317"
     plugins: list[str] = Field(default_factory=list)
     providers: ProvidersSettings = Field(default_factory=ProvidersSettings)
+    answering: AnsweringSettings = Field(default_factory=AnsweringSettings)
+    # How ai-api learns who is asking. "signed_token" (PR-804) is the default and, until it
+    # exists, rejects every query: fail closed. "dev_headers" trusts plain X-Docqa-* headers and
+    # is refused outside env=local.
+    internal_auth: Literal["signed_token", "dev_headers"] = "signed_token"
+    # Local only: index this Markdown corpus (with its manifest.json) into the fake stack at
+    # startup, for example eval/corpus/sample.
+    dev_corpus_dir: Path | None = None
+
+    @model_validator(mode="after")
+    def _dev_features_are_local_only(self) -> Self:
+        if self.env == "local":
+            return self
+        if self.internal_auth == "dev_headers":
+            raise ValueError("internal_auth=dev_headers is only allowed when env=local")
+        if self.dev_corpus_dir is not None:
+            raise ValueError("dev_corpus_dir is only allowed when env=local")
+        return self
 
     @classmethod
     def settings_customise_sources(
