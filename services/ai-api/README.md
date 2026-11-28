@@ -20,6 +20,16 @@ Endpoints: `/healthz`, `/readyz`, `/v1/info`, `POST /v1/query`, `POST /v1/query/
 
 Errors use the backend's envelope (`statusCode`, `error`, `message`, `requestId`): 401 without a trusted principal, 429/502/503/504 for model provider failures. Server errors get a generic message.
 
+## What an answer reports
+
+Each answer is observed by an `AnswerRun` (`observability/`), which the answerer reports retrieval and generation to:
+
+- **Metrics** (OTLP to Prometheus): `docqa_answer_duration_seconds` by outcome (`answered`, `abstained`, `error`, `cancelled`) and `streamed`, `docqa_answer_time_to_first_token_seconds`, `docqa_retrieval_duration_seconds`, `docqa_retrieval_sources`, `docqa_llm_duration_seconds` and `docqa_llm_tokens_total` by model and direction.
+- **Spans** `answer.retrieve` and `llm.generate` under the request's trace in Tempo.
+- **A Langfuse trace** with a retrieval span and a generation, when `langfuse.enabled` (compose turns it on). Its id is the `query_id` when there is one. Prompts and answers are included only with `langfuse.capture_content` (local only).
+
+See `docs/engineering/observability.md` for the conventions, the analytics views and the Grafana dashboard. `make verify-analytics` checks it all against the running stack.
+
 ## Seeding Postgres
 
 `make seed` (or `python -m docqa_ai_api.seed eval/corpus/sample`) writes the dev tenant to Postgres: the eval seed users `u_hr_1` (hr), `u_legal_1` (legal) and `u_eng_1`, their groups, the six documents with ACLs, and their chunks. It uses the same parser, chunker and ids as the in-memory corpus, so every citation points at a real row. It replaces the dev tenant each time and only runs with `DOCQA_ENV=local`.

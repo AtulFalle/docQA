@@ -9,11 +9,16 @@ Rules from ``docs/engineering/rag-and-llm.md`` applied here:
   in order of first use.
 - With no source above ``min_score``, or no valid citation in the reply, the answer abstains.
   An abstention never calls the model with an empty context.
+
+Each step reports to an ``AnswerTrace`` (timings from ``time.perf_counter``), which is how
+metrics, spans and Langfuse see an answer without this module knowing about any of them.
 """
 
 import re
-from collections.abc import AsyncIterator
+import time
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
+from typing import Protocol
 
 from docqa_ai_api.services.retrieval import Retriever
 from docqa_core.config import AnsweringSettings
@@ -51,6 +56,57 @@ class AnswerFinished:
     answer: Answer
 
 
+class AnswerTrace(Protocol):
+    """Receives what happened while answering. Times are ``time.perf_counter()`` values."""
+
+    def retrieved(
+        self,
+        found: Sequence[ScoredChunk],
+        kept: Sequence[ScoredChunk],
+        *,
+        started: float,
+        ended: float,
+    ) -> None:
+        """Retrieval returned ``found``; ``kept`` are the sources above ``min_score``."""
+
+    def generated(
+        self,
+        request: LLMRequest,
+        response: LLMResponse,
+        *,
+        started: float,
+        first_token: float | None,
+        ended: float,
+    ) -> None:
+        """The model answered ``request``. ``first_token`` is set when streaming."""
+
+
+class _NoTrace:
+    def retrieved(
+        self,
+        found: Sequence[ScoredChunk],
+        kept: Sequence[ScoredChunk],
+        *,
+        started: float,
+        ended: float,
+    ) -> None:
+        """Ignore the retrieval."""
+
+    def generated(
+        self,
+        request: LLMRequest,
+        response: LLMResponse,
+        *,
+        started: float,
+        first_token: float | None,
+        ended: float,
+    ) -> None:
+        """Ignore the generation."""
+
+
+NO_TRACE: AnswerTrace = _NoTrace()
+
+
 @dataclass(frozen=True, slots=True)
 class Answerer:
     """Retrieval plus generation plus citation checking."""
@@ -59,40 +115,59 @@ class Answerer:
     llm: LLMProvider
     settings: AnsweringSettings
 
-    async def answer(self, question: str, *, principal: Principal) -> Answer:
+    async def answer(
+        self, question: str, *, principal: Principal, trace: AnswerTrace = NO_TRACE
+    ) -> Answer:
         """Answer ``question`` for ``principal`` from the documents they may read."""
-        sources = await self._sources(question, principal)
+        sources = await self._sources(question, principal, trace)
         if not sources:
             return _abstain()
-        response = await self.llm.generate(self._request(question, sources))
+        request = self._request(question, sources)
+        started = time.perf_counter()
+        response = await self.llm.generate(request)
+        trace.generated(
+            request, response, started=started, first_token=None, ended=time.perf_counter()
+        )
         return _finish(response, sources)
 
     async def stream(
-        self, question: str, *, principal: Principal
+        self, question: str, *, principal: Principal, trace: AnswerTrace = NO_TRACE
     ) -> AsyncIterator[AnswerDelta | AnswerFinished]:
         """Yield the model's text as it arrives, then the checked answer.
 
         The deltas are the model's raw output; only ``AnswerFinished`` carries the checked,
         renumbered citations, so clients replace the streamed text with it at the end.
         """
-        sources = await self._sources(question, principal)
+        sources = await self._sources(question, principal, trace)
         if not sources:
             yield AnswerFinished(_abstain())
             return
-        async for event in self.llm.stream(self._request(question, sources)):
+        request = self._request(question, sources)
+        started = time.perf_counter()
+        first_token: float | None = None
+        async for event in self.llm.stream(request):
             if isinstance(event, LLMDelta):
+                first_token = first_token or time.perf_counter()
                 yield AnswerDelta(event.text)
-            else:
-                yield AnswerFinished(_finish(event, sources))
+                continue
+            trace.generated(
+                request, event, started=started, first_token=first_token, ended=time.perf_counter()
+            )
+            yield AnswerFinished(_finish(event, sources))
 
-    async def _sources(self, question: str, principal: Principal) -> list[ScoredChunk]:
-        sources = await self.retriever.retrieve(
+    async def _sources(
+        self, question: str, principal: Principal, trace: AnswerTrace
+    ) -> list[ScoredChunk]:
+        started = time.perf_counter()
+        found = await self.retriever.retrieve(
             question,
             principal=principal,
             candidates=self.settings.candidates,
             top_k=self.settings.top_k,
         )
-        return [source for source in sources if source.score >= self.settings.min_score]
+        kept = [source for source in found if source.score >= self.settings.min_score]
+        trace.retrieved(found, kept, started=started, ended=time.perf_counter())
+        return kept
 
     def _request(self, question: str, sources: list[ScoredChunk]) -> LLMRequest:
         return LLMRequest(

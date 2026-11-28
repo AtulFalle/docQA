@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from docqa_ai_api.container import Container
 from docqa_ai_api.errors import envelope_for
 from docqa_ai_api.middleware import REQUEST_ID_HEADER
+from docqa_ai_api.observability import AnswerRun
 from docqa_ai_api.schemas import (
     AnswerDeltaEvent,
     ErrorResponse,
@@ -59,9 +60,11 @@ async def query(
 ) -> QueryResponse:
     """Answer from the documents the principal may read, citing them, or abstain."""
     container: Container = request.app.state.container
-    answer = await container.answerer.answer(body.question, principal=principal)
-    answer_id = await _store(request, answer, principal, body.query_id)
-    return QueryResponse.from_answer(answer, answer_id=answer_id)
+    async with _observe(request, body, principal, streamed=False) as run:
+        answer = await container.answerer.answer(body.question, principal=principal, trace=run)
+        answer_id = await _store(request, answer, principal, body.query_id)
+        run.finish(answer, answer_id=answer_id)
+        return QueryResponse.from_answer(answer, answer_id=answer_id)
 
 
 @router.post(
@@ -87,16 +90,34 @@ async def _answer_events(
     request: Request, body: QueryRequest, principal: Principal
 ) -> AsyncIterator[str]:
     container: Container = request.app.state.container
-    try:
-        async for event in container.answerer.stream(body.question, principal=principal):
-            if isinstance(event, AnswerDelta):
-                yield sse("delta", AnswerDeltaEvent(text=event.text))
-                continue
-            answer_id = await _store(request, event.answer, principal, body.query_id)
-            yield sse("done", QueryResponse.from_answer(event.answer, answer_id=answer_id))
-    except DocqaError as exc:
-        # Headers are already sent, so the failure travels as the last event of the stream.
-        yield sse("error", envelope_for(exc, request.headers.get(REQUEST_ID_HEADER)))
+    async with _observe(request, body, principal, streamed=True) as run:
+        try:
+            async for event in container.answerer.stream(
+                body.question, principal=principal, trace=run
+            ):
+                if isinstance(event, AnswerDelta):
+                    yield sse("delta", AnswerDeltaEvent(text=event.text))
+                    continue
+                answer_id = await _store(request, event.answer, principal, body.query_id)
+                run.finish(event.answer, answer_id=answer_id)
+                yield sse("done", QueryResponse.from_answer(event.answer, answer_id=answer_id))
+        except DocqaError as exc:
+            # Headers are already sent, so the failure travels as the last event of the stream.
+            run.fail(exc)
+            yield sse("error", envelope_for(exc, request.headers.get(REQUEST_ID_HEADER)))
+
+
+def _observe(
+    request: Request, body: QueryRequest, principal: Principal, *, streamed: bool
+) -> AnswerRun:
+    container: Container = request.app.state.container
+    return container.observer.run(
+        body.question,
+        principal=principal,
+        query_id=body.query_id,
+        request_id=request.headers.get(REQUEST_ID_HEADER),
+        streamed=streamed,
+    )
 
 
 def sse(event: str, data: BaseModel) -> str:
