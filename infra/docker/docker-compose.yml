@@ -191,13 +191,24 @@ services:
       PORT: '3000'
       DATABASE_URL: postgresql://docqa:docqa@postgres:5432/docqa
       AI_SERVICE_URL: http://ai-api:8000
+      REDIS_URL: redis://redis:6379/0
       OTEL_ENABLED: 'true'
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-lgtm:4317
+      OTEL_METRIC_EXPORT_INTERVAL: '10000'
+      # Local only (refused unless APP_ENV=local): act as a seeded user named by the
+      # X-Docqa-Dev-User header. Run `make seed` for the users.
+      AUTH_MODE: dev
+      # Feedback becomes a score on the answer's Langfuse trace.
+      LANGFUSE_HOST: http://langfuse:3000
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-docqa-local}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-docqa-local}
     ports:
       - '3000:3000'
     depends_on:
       backend-migrate:
         condition: service_completed_successfully
+      redis:
+        condition: service_started
       ai-api:
         condition: service_started
 

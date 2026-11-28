@@ -1,0 +1,18 @@
+.answer-panel {
+    &__text {
+        margin: 0;
+        white-space: pre-wrap;
+
+        &--streaming {
+            color: var(--el-color-on-surface-variant);
+        }
+    }
+
+    &__marker {
+        font-weight: 600;
+    }
+
+    &__quote {
+        font-style: italic;
+    }
+}

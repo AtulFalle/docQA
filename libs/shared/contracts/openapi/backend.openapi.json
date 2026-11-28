@@ -70,6 +70,182 @@
         "summary": "Build and runtime metadata",
         "tags": ["info"]
       }
+    },
+    "/api/v1/dev/users": {
+      "get": {
+        "operationId": "DevUsersController_list_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DevUser"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "Seeded users to act as (AUTH_MODE=dev, local only)",
+        "tags": ["dev"]
+      }
+    },
+    "/api/v1/answers/{answerId}/feedback": {
+      "put": {
+        "operationId": "FeedbackController_submit_v1",
+        "parameters": [
+          {
+            "name": "answerId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitFeedbackRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such answer of yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Rate an answer to your own question (replaces an earlier rating)",
+        "tags": ["feedback"]
+      }
+    },
+    "/api/v1/queries": {
+      "query": {
+        "tags": ["queries"],
+        "operationId": "QueriesController_ask",
+        "summary": "Ask a question; the answer streams back as server-sent events",
+        "description": "HTTP QUERY (RFC 10008). Events, in order: `query` (QueryStartedEvent) once the question is stored, `delta` (AnswerDeltaEvent) with raw model text as it is written, then `done` (QueryAnswer) or `error` (ApiErrorResponse). A `: ping` comment is sent every 15 s.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "A retry with the same key replays the first answer.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{8,128}$"
+            }
+          },
+          {
+            "name": "X-Docqa-Dev-User",
+            "in": "header",
+            "required": false,
+            "description": "Seeded user to act as (AUTH_MODE=dev, local only).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskQuestionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The answer stream.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/QueryStartedEvent"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AnswerDeltaEvent"
+                    },
+                    {
+                      "$ref": "#/components/schemas/QueryAnswer"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ApiErrorResponse"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid question or Idempotency-Key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The same Idempotency-Key is still being answered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many questions; see Retry-After",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "info": {
@@ -82,6 +258,92 @@
   "servers": [],
   "components": {
     "schemas": {
+      "AnswerCitation": {
+        "type": "object",
+        "properties": {
+          "ordinal": {
+            "type": "number"
+          },
+          "documentId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "documentTitle": {
+            "type": "string"
+          },
+          "documentVersionId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "chunkId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "pageStart": {
+            "type": "number"
+          },
+          "pageEnd": {
+            "type": "number"
+          },
+          "quote": {
+            "type": "string",
+            "description": "Up to 280 characters of the cited passage."
+          },
+          "score": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "ordinal",
+          "documentId",
+          "documentTitle",
+          "documentVersionId",
+          "chunkId",
+          "quote"
+        ],
+        "additionalProperties": false,
+        "description": "One source an answer cites. `ordinal` matches the `[n]` marker in the answer text."
+      },
+      "AnswerDeltaEvent": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": ["text"],
+        "additionalProperties": false,
+        "description": "`delta` event: raw model text as it is written. Citation markers are not checked yet."
+      },
+      "ApiErrorResponse": {
+        "type": "object",
+        "properties": {
+          "statusCode": {
+            "type": "number"
+          },
+          "error": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "required": ["statusCode", "error", "message"],
+        "additionalProperties": false,
+        "description": "Error envelope returned by every backend endpoint on failure."
+      },
+      "AskQuestionRequest": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string",
+            "description": "1 to 2000 characters."
+          }
+        },
+        "required": ["question"],
+        "additionalProperties": false,
+        "description": "Body of `QUERY /api/v1/queries`. The reply is a server-sent event stream."
+      },
       "DependencyChecks": {
         "type": "object",
         "additionalProperties": {
@@ -100,10 +362,64 @@
         },
         "description": "Per-dependency readiness, e.g. { database: { status: 'up' }, aiService: { status: 'down' } }."
       },
+      "DevUser": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "tenantId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "tenantName": {
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/UserRole"
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": ["subject", "displayName", "tenantId", "tenantName", "role", "groups"],
+        "additionalProperties": false,
+        "description": "A seeded user the web app can act as when the backend runs with AUTH_MODE=dev (local only). Sent back as the `X-Docqa-Dev-User` header."
+      },
+      "FeedbackRating": {
+        "type": "string",
+        "enum": ["up", "down"]
+      },
+      "FeedbackResponse": {
+        "type": "object",
+        "properties": {
+          "answerId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "rating": {
+            "$ref": "#/components/schemas/FeedbackRating"
+          },
+          "comment": {
+            "type": "string"
+          }
+        },
+        "required": ["answerId", "rating"],
+        "additionalProperties": false,
+        "description": "The stored rating."
+      },
       "HealthStatus": {
         "type": "string",
         "enum": ["ok", "error", "degraded", "shutting_down"],
         "description": "Overall health of a service."
+      },
+      "Id": {
+        "type": "string",
+        "description": "UUID primary key, as serialised by the backend (e.g. `\"0b6f…\"`)."
       },
       "InfoResponse": {
         "type": "object",
@@ -133,6 +449,65 @@
         "additionalProperties": false,
         "description": "GET /api/v1/health — liveness."
       },
+      "QueryAnswer": {
+        "type": "object",
+        "properties": {
+          "queryId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "answerId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "answer": {
+            "type": "string"
+          },
+          "abstained": {
+            "type": "boolean",
+            "description": "True when the documents the user may read do not answer the question."
+          },
+          "citations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnswerCitation"
+            }
+          },
+          "model": {
+            "type": "string"
+          },
+          "promptVersion": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "queryId",
+          "answerId",
+          "answer",
+          "abstained",
+          "citations",
+          "model",
+          "promptVersion"
+        ],
+        "additionalProperties": false,
+        "description": "`done` event: the checked answer. Clients replace the streamed text with `answer`."
+      },
+      "QueryStartedEvent": {
+        "type": "object",
+        "properties": {
+          "queryId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "replayed": {
+            "type": "boolean",
+            "description": "True when an earlier request with the same Idempotency-Key is being replayed."
+          }
+        },
+        "required": ["queryId", "requestId", "replayed"],
+        "additionalProperties": false,
+        "description": "`query` event: sent first, once the question is stored."
+      },
       "ReadinessResponse": {
         "type": "object",
         "properties": {
@@ -149,6 +524,25 @@
         "required": ["status", "info", "error"],
         "additionalProperties": false,
         "description": "GET /api/v1/health/ready — readiness of the backend and its dependencies."
+      },
+      "SubmitFeedbackRequest": {
+        "type": "object",
+        "properties": {
+          "rating": {
+            "$ref": "#/components/schemas/FeedbackRating"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Optional, up to 2000 characters."
+          }
+        },
+        "required": ["rating"],
+        "additionalProperties": false,
+        "description": "Body of `PUT /api/v1/answers/{answerId}/feedback`. Sending it again replaces the rating."
+      },
+      "UserRole": {
+        "type": "string",
+        "enum": ["member", "admin"]
       }
     }
   }

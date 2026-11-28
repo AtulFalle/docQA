@@ -31,4 +31,26 @@ describe('validateEnv', () => {
     it('throws when DATABASE_URL is missing', () => {
         expect(() => validateEnv({})).toThrow(/DATABASE_URL/);
     });
+
+    it('defaults to fail-closed auth and the local Redis', () => {
+        const env = validateEnv({ DATABASE_URL: 'postgresql://u:p@localhost:5432/db' });
+        expect(env.AUTH_MODE).toBe('oidc');
+        expect(env.REDIS_URL).toBe('redis://localhost:6379/0');
+        expect(env.QUERY_RATE_LIMIT_PER_MINUTE).toBe(20);
+    });
+
+    it('allows dev auth locally and refuses it elsewhere', () => {
+        const base = { DATABASE_URL: 'postgresql://u:p@localhost:5432/db', AUTH_MODE: 'dev' };
+        expect(validateEnv({ ...base, APP_ENV: 'local' }).AUTH_MODE).toBe('dev');
+        expect(() => validateEnv({ ...base, APP_ENV: 'prod' })).toThrow(/AUTH_MODE=dev/);
+    });
+
+    it('needs both Langfuse keys or neither', () => {
+        expect(() =>
+            validateEnv({
+                DATABASE_URL: 'postgresql://u:p@localhost:5432/db',
+                LANGFUSE_PUBLIC_KEY: 'pk',
+            }),
+        ).toThrow(/LANGFUSE_SECRET_KEY/);
+    });
 });

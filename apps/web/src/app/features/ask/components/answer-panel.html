@@ -1,0 +1,71 @@
+<el-card>
+    <div elCardHeader class="el-text-h4">Answer</div>
+    <div elCardContent>
+        <el-stack gap="4">
+            <p class="answer-panel__text" [class.answer-panel__text--streaming]="streaming()">
+                {{ text() }}
+            </p>
+
+            @if (answer(); as a) {
+                @if (a.abstained) {
+                    <span class="el-text-muted">
+                        None of the documents you can read answer this question.
+                    </span>
+                } @else {
+                    <el-list ariaLabel="Sources" appearance="plain">
+                        @for (c of citations(); track c.key) {
+                            <el-list-item>
+                                <span elListLeading class="answer-panel__marker">{{
+                                    c.marker
+                                }}</span>
+                                <span elListTitle>{{ c.title }}</span>
+                                <span elListDescription class="answer-panel__quote">{{
+                                    c.quote
+                                }}</span>
+                                @if (c.pages) {
+                                    <span elListTrailing class="el-text-muted">{{ c.pages }}</span>
+                                }
+                            </el-list-item>
+                        }
+                    </el-list>
+                }
+
+                <el-stack
+                    direction="row"
+                    gap="2"
+                    align="center"
+                    wrap
+                    role="group"
+                    aria-labelledby="feedback-label"
+                >
+                    <span id="feedback-label" class="el-text-muted">Was this helpful?</span>
+                    <el-chip
+                        iconStart="thumbs-up"
+                        [appearance]="chosen() === 'up' ? 'filled' : 'outlined'"
+                        [disabled]="saving()"
+                        (clicked)="rate('up')"
+                        >Helpful</el-chip
+                    >
+                    <el-chip
+                        iconStart="thumbs-down"
+                        [appearance]="chosen() === 'down' ? 'filled' : 'outlined'"
+                        [disabled]="saving()"
+                        (clicked)="rate('down')"
+                        >Not helpful</el-chip
+                    >
+                    <span aria-live="polite" class="el-text-muted">
+                        @switch (feedback().kind) {
+                            @case ('saved') {
+                                Thanks: saved as
+                                {{ chosen() === 'up' ? 'helpful' : 'not helpful' }}.
+                            }
+                            @case ('error') {
+                                <span role="alert">Your rating could not be saved.</span>
+                            }
+                        }
+                    </span>
+                </el-stack>
+            }
+        </el-stack>
+    </div>
+</el-card>

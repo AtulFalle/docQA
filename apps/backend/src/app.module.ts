@@ -5,9 +5,13 @@ import { LoggerModule } from 'nestjs-pino';
 import { AllExceptionsFilter } from './common/all-exceptions.filter';
 import { loggerParams } from './common/logger.config';
 import { type Env, validateEnv } from './config/env';
+import { AuthModule } from './auth/auth.module';
+import { FeedbackModule } from './feedback/feedback.module';
 import { HealthModule } from './health/health.module';
 import { InfoModule } from './info/info.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { QueriesModule } from './queries/queries.module';
+import { RedisModule } from './redis/redis.module';
 
 @Module({
     imports: [
@@ -23,8 +27,12 @@ import { PrismaModule } from './prisma/prisma.module';
                 }),
         }),
         PrismaModule,
+        RedisModule,
         HealthModule,
         InfoModule,
+        AuthModule,
+        QueriesModule,
+        FeedbackModule,
     ],
     providers: [{ provide: APP_FILTER, useClass: AllExceptionsFilter }],
 })
