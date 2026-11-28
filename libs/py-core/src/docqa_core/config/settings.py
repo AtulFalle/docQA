@@ -68,6 +68,29 @@ class AnsweringSettings(BaseModel):
     max_output_tokens: int = Field(default=512, ge=16, le=8192)
 
 
+class LangfuseSettings(BaseModel):
+    """Where ai-api sends LLM traces, and whether prompts and answers go with them."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    enabled: bool = False
+    host: str = "http://localhost:3001"
+    public_key: str = ""
+    secret_key: SecretStr = SecretStr("")
+    # Send the question, prompt and answer text. Off by default; local only (see Settings).
+    capture_content: bool = False
+    batch_size: int = Field(default=50, ge=1, le=1000)
+    flush_interval_s: float = Field(default=2.0, gt=0, le=60)
+    max_queue: int = Field(default=10_000, ge=1, le=1_000_000)
+    timeout_s: float = Field(default=5.0, gt=0, le=60)
+
+    @model_validator(mode="after")
+    def _keys_when_enabled(self) -> Self:
+        if self.enabled and not (self.public_key and self.secret_key.get_secret_value()):
+            raise ValueError("langfuse.enabled needs public_key and secret_key")
+        return self
+
+
 class Settings(BaseSettings):
     """Typed runtime configuration for all docQA services."""
 
@@ -94,6 +117,7 @@ class Settings(BaseSettings):
     plugins: list[str] = Field(default_factory=list)
     providers: ProvidersSettings = Field(default_factory=ProvidersSettings)
     answering: AnsweringSettings = Field(default_factory=AnsweringSettings)
+    langfuse: LangfuseSettings = Field(default_factory=LangfuseSettings)
     # How ai-api learns who is asking. "signed_token" (PR-804) is the default and, until it
     # exists, rejects every query: fail closed. "dev_headers" trusts plain X-Docqa-* headers and
     # is refused outside env=local.
@@ -110,6 +134,8 @@ class Settings(BaseSettings):
             raise ValueError("internal_auth=dev_headers is only allowed when env=local")
         if self.dev_corpus_dir is not None:
             raise ValueError("dev_corpus_dir is only allowed when env=local")
+        if self.langfuse.capture_content:
+            raise ValueError("langfuse.capture_content is only allowed when env=local")
         return self
 
     @classmethod
