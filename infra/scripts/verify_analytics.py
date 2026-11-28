@@ -1,10 +1,14 @@
-"""End-to-end analytics check against the running compose stack (`make up-app` and `make seed`).
+"""End-to-end check of the question path against the running stack (`make up-app` and `make seed`).
 
-Asks ai-api one streamed question with a fresh request id, then asserts that:
-  1. Langfuse has the answer's trace (found by request id) with its retrieval span and generation,
-  2. Prometheus, through Grafana, has the ai-api answer metrics,
-  3. Grafana's "docQA analytics" Postgres datasource can read the analytics views,
-  4. the "docQA · Answering" dashboard is provisioned.
+Asks one question the way the web app does, `QUERY /api/v1/queries` on the backend as the dev user
+u_eng_1, rates the answer, then asserts that:
+  1. the stream sent `query`, `delta` and `done`, with citations carrying document titles,
+  2. the rating was stored,
+  3. Langfuse has the answer's trace (its id is the query id) with retrieval, generation and the
+     user_feedback score,
+  4. Prometheus, through Grafana, has backend and ai-api answer metrics,
+  5. Grafana's "docQA analytics" datasource sees the query, answered, with its latency,
+  6. the "docQA · Answering" dashboard is provisioned.
 
 Stdlib only. Usage:  uv run python -I infra/scripts/verify_analytics.py
 Exit code 0 on success, 1 on failure.
@@ -16,17 +20,14 @@ import json
 import sys
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 import uuid
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import urlencode
 
-# The dev corpus ids (services/ai-api/src/docqa_ai_api/dev_corpus.py), derived the same way.
-DEV_NAMESPACE = uuid.UUID("4b0c2a0e-6c1a-5f8e-8d3b-2f6a1e9c7d40")
-TENANT = "tenant_demo"
 QUESTION = "How many days of annual leave do employees get?"
+DEV_USER = "u_eng_1"
 DASHBOARD_UID = "docqa-answering"
 HTTP_OK = 200
 
@@ -38,18 +39,25 @@ def _say(message: str, *, error: bool = False) -> None:
 
 
 def _request(
-    url: str, *, data: Any = None, headers: dict[str, str] | None = None
+    url: str,
+    *,
+    method: str = "GET",
+    data: Any = None,
+    headers: dict[str, str] | None = None,
 ) -> tuple[int, Any]:
     body = json.dumps(data).encode() if data is not None else None
     req = urllib.request.Request(  # noqa: S310 - fixed local URLs
-        url, data=body, headers={"Content-Type": "application/json", **(headers or {})}
+        url,
+        data=body,
+        method=method,
+        headers={"Content-Type": "application/json", **(headers or {})},
     )
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310
+        with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310
             raw = resp.read()
             status = resp.status
     except urllib.error.HTTPError as err:
-        return err.code, None
+        return err.code, err.read().decode(errors="replace")
     except urllib.error.URLError as err:
         return 0, str(err.reason)
     text = raw.decode()
@@ -59,71 +67,99 @@ def _request(
         return status, text
 
 
-def ask(ai_api: str, request_id: str) -> tuple[bool, str]:
-    """Ask the dev corpus one streamed question as an engineer of the demo tenant."""
-    headers = {
-        "X-Request-ID": request_id,
-        "X-Docqa-Tenant-Id": str(uuid.uuid5(DEV_NAMESPACE, f"tenant:{TENANT}")),
-        "X-Docqa-User-Id": str(uuid.uuid5(DEV_NAMESPACE, f"user:{TENANT}:u_eng_1")),
-        "X-Docqa-Group-Ids": "",
-    }
+def sse_events(text: str) -> list[tuple[str, Any]]:
+    """Parse a text/event-stream body into (event, data) pairs; comments are skipped."""
+    events = []
+    for block in text.replace("\r\n", "\n").strip().split("\n\n"):
+        fields = dict(line.split(": ", 1) for line in block.splitlines() if ": " in line)
+        if "event" in fields and "data" in fields:
+            events.append((fields["event"], json.loads(fields["data"])))
+    return events
+
+
+def ask(backend: str, request_id: str) -> tuple[dict[str, Any] | None, str]:
+    """Ask through the backend as the web app does; return the `done` answer."""
     status, body = _request(
-        f"{ai_api}/v1/query/stream", data={"question": QUESTION}, headers=headers
+        f"{backend}/api/v1/queries",
+        method="QUERY",
+        data={"question": QUESTION},
+        headers={
+            "X-Request-ID": request_id,
+            "X-Docqa-Dev-User": DEV_USER,
+            "Idempotency-Key": f"verify-{uuid.uuid4().hex}",
+            "Accept": "text/event-stream",
+        },
     )
-    if status != HTTP_OK or not isinstance(body, str) or "event: done" not in body:
-        return False, f"ai-api stream -> HTTP {status}"
-    return True, "ai-api streamed an answer"
+    if status != HTTP_OK or not isinstance(body, str):
+        return None, f"QUERY /api/v1/queries -> HTTP {status}: {body}"
+    events = sse_events(body)
+    names = [name for name, _ in events]
+    if not names or names[0] != "query" or names[-1] != "done" or "delta" not in names:
+        return None, f"unexpected stream events {names}"
+    answer: dict[str, Any] = events[-1][1]
+    titles = [c.get("documentTitle") for c in answer.get("citations", [])]
+    if answer.get("abstained") or not titles or not all(titles):
+        return None, f"expected a cited answer with document titles, got {answer}"
+    return answer, f"backend streamed {len(names)} events; cited {sorted(set(titles))}"
 
 
-def langfuse_check(langfuse: str, auth: str, request_id: str, since: datetime) -> Check:
-    """Find the trace whose metadata carries ``request_id``; it needs both observations."""
+def rate(backend: str, answer_id: str) -> tuple[bool, str]:
+    """Rate the answer as helpful."""
+    status, body = _request(
+        f"{backend}/api/v1/answers/{answer_id}/feedback",
+        method="PUT",
+        data={"rating": "up"},
+        headers={"X-Docqa-Dev-User": DEV_USER},
+    )
+    ok = status == HTTP_OK and isinstance(body, dict) and body.get("rating") == "up"
+    return ok, "rating stored" if ok else f"feedback -> HTTP {status}: {body}"
+
+
+def langfuse_check(langfuse: str, auth: str, trace_id: str) -> Check:
+    """The answer's trace has retrieval, generation and the user_feedback score."""
     headers = {"Authorization": f"Basic {auth}"}
 
     def check() -> tuple[bool, str]:
-        params = urllib.parse.urlencode(
-            {"name": "answer", "fromTimestamp": since.isoformat(), "limit": "50"}
-        )
-        status, body = _request(f"{langfuse}/api/public/traces?{params}", headers=headers)
-        if status != HTTP_OK or not isinstance(body, dict):
-            return False, f"Langfuse traces -> HTTP {status}"
-        ours = [
-            t
-            for t in body.get("data", [])
-            if (t.get("metadata") or {}).get("request_id") == request_id
-        ]
-        if not ours:
-            return False, "no Langfuse trace for the request yet"
-        trace_id = ours[0]["id"]
         status, trace = _request(f"{langfuse}/api/public/traces/{trace_id}", headers=headers)
-        names = sorted(o.get("name") for o in (trace or {}).get("observations", []))
+        if status != HTTP_OK or not isinstance(trace, dict):
+            return False, f"no Langfuse trace {trace_id} yet (HTTP {status})"
+        names = sorted(o.get("name") for o in trace.get("observations", []))
+        scores = {s.get("name"): s.get("value") for s in trace.get("scores", [])}
         if names != ["llm.generate", "retrieval"]:
             return False, f"Langfuse trace {trace_id} has observations {names}"
-        return True, f"Langfuse trace {trace_id} with retrieval and llm.generate"
+        if scores.get("user_feedback") != 1:
+            return False, f"Langfuse trace {trace_id} has scores {scores}"
+        return True, f"Langfuse trace {trace_id}: retrieval, llm.generate, user_feedback=1"
 
     return check
 
 
-def prometheus_check(grafana: str) -> Check:
-    """The ai-api answer histogram has samples."""
+def prometheus_check(grafana: str, metric: str, service: str) -> Check:
+    """`metric` has samples from `service`."""
 
     def check() -> tuple[bool, str]:
-        query = 'sum(docqa_answer_duration_seconds_count{service_name="docqa-ai-api"})'
-        params = urllib.parse.urlencode({"query": query})
+        query = urlencode({"query": f'sum({metric}{{service_name="{service}"}})'})
         status, body = _request(
-            f"{grafana}/api/datasources/proxy/uid/prometheus/api/v1/query?{params}"
+            f"{grafana}/api/datasources/proxy/uid/prometheus/api/v1/query?{query}"
         )
         result = (body or {}).get("data", {}).get("result", []) if isinstance(body, dict) else []
         if status != HTTP_OK or not result or float(result[0]["value"][1]) < 1:
-            return False, "no docqa_answer_duration_seconds samples in Prometheus yet"
-        return True, f"Prometheus has {result[0]['value'][1]} answers"
+            return False, f"no {metric} samples from {service} yet"
+        return True, f"Prometheus: {metric} from {service} = {result[0]['value'][1]}"
 
     return check
 
 
-def postgres_check(grafana: str) -> Check:
-    """Grafana's analytics datasource reads the views (the seed creates document versions)."""
+def postgres_check(grafana: str, query_id: str) -> Check:
+    """The analytics views, read by Grafana, show the query answered with its latency."""
+    uuid.UUID(query_id)  # only a UUID is ever put into the SQL below
 
     def check() -> tuple[bool, str]:
+        sql = (
+            "SELECT a.citation_count, a.abstained, q.status, q.latency_ms"  # noqa: S608 - UUID
+            " FROM analytics.queries q JOIN analytics.answers a USING (query_id)"
+            f" WHERE q.query_id = '{query_id}'"
+        )
         payload = {
             "from": "now-1h",
             "to": "now",
@@ -131,20 +167,20 @@ def postgres_check(grafana: str) -> Check:
                 {
                     "refId": "A",
                     "datasource": {"uid": "docqa-analytics"},
-                    "rawSql": "SELECT count(*) AS n FROM analytics.document_versions",
+                    "rawSql": sql,
                     "format": "table",
                 }
             ],
         }
-        status, body = _request(f"{grafana}/api/ds/query", data=payload)
+        status, body = _request(f"{grafana}/api/ds/query", method="POST", data=payload)
         try:
-            frame = body["results"]["A"]["frames"][0]
-            count = frame["data"]["values"][0][0]
-        except (KeyError, IndexError, TypeError):
-            return False, f"analytics datasource query -> HTTP {status}"
-        if count < 1:
-            return False, "analytics.document_versions is empty: run `make seed`"
-        return True, f"Grafana reads analytics views ({count} document versions)"
+            values = body["results"]["A"]["frames"][0]["data"]["values"]
+            citations, abstained, query_status, latency = (column[0] for column in values)
+        except (KeyError, IndexError, TypeError, ValueError):
+            return False, f"analytics views have no row for query {query_id} yet (HTTP {status})"
+        if query_status != "answered" or abstained or not latency:
+            return False, f"query {query_id}: status={query_status} latency={latency}"
+        return True, f"Grafana analytics: answered, {citations} citations, {latency} ms"
 
     return check
 
@@ -171,9 +207,9 @@ def wait_for(check: Check, deadline: float) -> tuple[bool, str]:
 
 
 def main() -> int:
-    """Ask once, then wait for every signal to show up."""
+    """Ask and rate once, then wait for every signal to show up."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--ai-api", default="http://localhost:8001")
+    parser.add_argument("--backend", default="http://localhost:3000")
     parser.add_argument("--grafana", default="http://localhost:3002")
     parser.add_argument("--langfuse", default="http://localhost:3001")
     parser.add_argument("--langfuse-public-key", default="pk-lf-docqa-local")
@@ -181,9 +217,11 @@ def main() -> int:
     parser.add_argument("--timeout", type=float, default=90.0, help="seconds to wait")
     args = parser.parse_args()
 
-    request_id = f"analytics-check-{uuid.uuid4()}"
-    since = datetime.now(UTC) - timedelta(minutes=1)
-    ok, reason = ask(args.ai_api, request_id)
+    answer, reason = ask(args.backend, f"analytics-check-{uuid.uuid4()}")
+    _say(("OK: " if answer else "FAIL: ") + reason, error=answer is None)
+    if answer is None:
+        return 1
+    ok, reason = rate(args.backend, answer["answerId"])
     _say(("OK: " if ok else "FAIL: ") + reason, error=not ok)
     if not ok:
         return 1
@@ -191,9 +229,10 @@ def main() -> int:
         f"{args.langfuse_public_key}:{args.langfuse_secret_key}".encode()
     ).decode()
     checks = [
-        langfuse_check(args.langfuse, auth, request_id, since),
-        prometheus_check(args.grafana),
-        postgres_check(args.grafana),
+        langfuse_check(args.langfuse, auth, answer["queryId"]),
+        prometheus_check(args.grafana, "docqa_query_duration_seconds_count", "docqa-backend"),
+        prometheus_check(args.grafana, "docqa_answer_duration_seconds_count", "docqa-ai-api"),
+        postgres_check(args.grafana, answer["queryId"]),
         dashboard_check(args.grafana),
     ]
     deadline = time.monotonic() + args.timeout

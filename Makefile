@@ -31,7 +31,7 @@ up-app: ## Start infra + all app containers (web :8088, backend :3000, ai-api :8
 verify-observability: ## Check one request is traceable in Loki + Tempo (needs `make up-app`)
 	uv run python -I infra/scripts/verify_observability.py
 
-verify-analytics: ## Check an answer reaches Langfuse, Prometheus and the Grafana analytics views (needs `make up-app` and `make seed`)
+verify-analytics: ## Ask and rate through the backend; check Langfuse, Prometheus and Grafana (needs `make up-app` and `make seed`)
 	uv run python -I infra/scripts/verify_analytics.py
 
 ai-api: ## Run the internal AI service locally with reload on :8001

@@ -55,9 +55,9 @@ Business questions (who asks what, how often it abstains, what it costs, which d
 
 Dashboards are code: JSON in `infra/grafana/dashboards/`, mounted into Grafana with the provisioning files in `infra/grafana/provisioning/`. Changes made in the Grafana UI are not saved; export the JSON and commit it.
 
-- **docQA · Answering** (`docqa-answering`): answers per minute, abstention and error rate, latency and time to first token (p50, p95), answers by outcome, tokens by model, retrieval latency and sources, dropped Langfuse events; and from the analytics views, questions and tokens per day, a per-tenant table, the most cited documents, feedback and ingestion status. A `tenant` variable filters the Postgres panels.
+- **docQA · Answering** (`docqa-answering`): answers per minute, abstention and error rate, latency and time to first token (p50, p95), answers by outcome, tokens by model, retrieval latency and sources, dropped Langfuse events; and from the analytics views, questions and tokens per day, a per-tenant table, the most cited documents, feedback and ingestion status. A `tenant` variable filters the Postgres panels. A third row shows what users see at the backend: questions by outcome (including cancelled and replayed), time to first text in the browser, refused questions and ratings.
 
-`make verify-analytics` (with `make up-app` and `make seed`) and the `observability` CI job check the path end to end: one streamed answer must produce a Langfuse trace with its retrieval and generation, Prometheus samples, readable analytics views in Grafana, and the provisioned dashboard.
+`make verify-analytics` (with `make up-app` and `make seed`) and the `observability` CI job check the path end to end: one question asked through the backend (`QUERY /api/v1/queries` as a seeded dev user) and rated must produce the streamed answer with titled citations, a Langfuse trace with its retrieval, generation and `user_feedback` score, backend and ai-api Prometheus samples, the answered query in the Grafana analytics views, and the provisioned dashboard.
 
 ## Cost attribution
 
