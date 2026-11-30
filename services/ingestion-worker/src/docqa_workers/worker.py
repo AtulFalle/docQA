@@ -46,7 +46,7 @@ async def run_worker(settings: Settings) -> None:
     )
     try:
         async with asyncio.TaskGroup() as tasks:
-            _worker = tasks.create_task(worker.run())
+            _ = tasks.create_task(worker.run())
             if settings.dispatcher.enabled:
                 dispatcher = Dispatcher(
                     jobs=jobs,
@@ -54,7 +54,7 @@ async def run_worker(settings: Settings) -> None:
                     task_queue=settings.temporal_task_queue,
                     settings=settings.dispatcher,
                 )
-                _dispatching = tasks.create_task(dispatcher.run_forever())
+                _ = tasks.create_task(dispatcher.run_forever())
     finally:
         await engine.dispose()
 

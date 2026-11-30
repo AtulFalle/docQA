@@ -34,6 +34,8 @@ htmlcov/
 # Local data
 data/
 **/data/
+# ...but not source folders named data/ (Angular features/<name>/data/ services).
+!apps/*/src/**/data/
 
 # OS
 .DS_Store
