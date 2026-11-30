@@ -4,5 +4,11 @@
     "secure": false,
     "changeOrigin": true,
     "logLevel": "warn"
+  },
+  "/docqa-raw": {
+    "target": "http://localhost:9000",
+    "secure": false,
+    "changeOrigin": false,
+    "logLevel": "warn"
   }
 }

@@ -7,6 +7,7 @@ export * from './lib/system/health.models';
 export * from './lib/system/info.models';
 export * from './lib/tenants/tenant.models';
 export * from './lib/documents/document.models';
+export * from './lib/documents/upload.models';
 export * from './lib/access/access.models';
 export * from './lib/access/dev-user.models';
 export * from './lib/jobs/job.models';

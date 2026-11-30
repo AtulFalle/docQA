@@ -17,5 +17,7 @@ USER 101
 COPY --from=build /app/dist/apps/web/browser /usr/share/nginx/html
 COPY apps/web/nginx/default.conf.template /etc/nginx/templates/default.conf.template
 ENV BACKEND_URL=http://backend:3000
+ENV STORAGE_URL=http://rustfs:9000
+ENV STORAGE_BUCKET=docqa-raw
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --retries=3 CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1

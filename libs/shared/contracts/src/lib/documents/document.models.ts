@@ -1,3 +1,7 @@
+import { type Id, type IsoDateTime } from '../common/primitives.models';
+import { type PageQuery } from '../common/pagination.models';
+import { type JobProgress } from '../jobs/job.models';
+
 /**
  * Document lifecycle (documents.status). Ingestion state lives on the versions; the status
  * shown to users is derived from the current or newest version. Mirrors DocumentStatus in
@@ -34,3 +38,28 @@ export type RejectionReason = (typeof REJECTION_REASONS)[number];
 /** State of a presigned multipart upload. Mirrors UploadStatus in docqa_core. */
 export const UPLOAD_STATUSES = ['initiated', 'completed', 'aborted', 'expired'] as const;
 export type UploadStatus = (typeof UPLOAD_STATUSES)[number];
+
+/** One document in `GET /api/v1/documents`, newest first. */
+export interface DocumentSummary {
+    id: Id;
+    title: string;
+    /** Status of the newest version: what the user sees. */
+    status: VersionStatus;
+    rejectionReason?: RejectionReason;
+    sizeBytes: number;
+    mimeType?: string;
+    pageCount?: number;
+    createdAt: IsoDateTime;
+    /** The newest version's ingest job, while it exists. */
+    job?: JobProgress;
+}
+
+/** `GET /api/v1/documents` query. */
+export type DocumentListQuery = PageQuery;
+
+/** `GET /api/v1/documents` response: a `Page<DocumentSummary>`, spelled out for the OpenAPI generator. */
+export interface DocumentPage {
+    items: DocumentSummary[];
+    /** Absent on the last page. */
+    nextCursor?: string;
+}

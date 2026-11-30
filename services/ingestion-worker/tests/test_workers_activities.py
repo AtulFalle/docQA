@@ -3,7 +3,7 @@ from temporalio.testing import ActivityEnvironment
 
 from docqa_workers.activities.ingest import ALL_ACTIVITIES, IngestInput
 
-INPUT = IngestInput(tenant_id="t1", document_id="d1", document_version_id="v1")
+INPUT = IngestInput(job_id="j1", tenant_id="t1", document_id="d1", document_version_id="v1")
 STAGES = ["validate_document", "extract_document", "chunk_document", "embed_chunks", "index_chunks"]
 
 

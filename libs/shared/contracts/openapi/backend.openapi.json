@@ -143,6 +143,310 @@
         "tags": ["feedback"]
       }
     },
+    "/api/v1/uploads": {
+      "post": {
+        "operationId": "UploadsController_start_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartUploadRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadPlan"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Same content already uploaded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "File too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Type not accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Storage or document quota reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many uploads or queued jobs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Start an upload: checks limits and duplicates, returns part URLs",
+        "tags": ["uploads"]
+      }
+    },
+    "/api/v1/uploads/{uploadId}": {
+      "get": {
+        "operationId": "UploadsController_plan_v1",
+        "parameters": [
+          {
+            "name": "uploadId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadPlan"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such upload of yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Upload completed, cancelled or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Resume an upload: parts already stored, fresh URLs for the rest",
+        "tags": ["uploads"]
+      },
+      "delete": {
+        "operationId": "UploadsController_abort_v1",
+        "parameters": [
+          {
+            "name": "uploadId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "410": {
+            "description": "Upload already ended",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Cancel an upload and delete its parts",
+        "tags": ["uploads"]
+      }
+    },
+    "/api/v1/uploads/{uploadId}/complete": {
+      "post": {
+        "operationId": "UploadsController_complete_v1",
+        "parameters": [
+          {
+            "name": "uploadId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteUploadRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompleteUploadResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Parts missing or the wrong size",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Upload cancelled or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Stored size differs from the declared size",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Finish an upload: creates the document and queues ingestion",
+        "tags": ["uploads"]
+      }
+    },
+    "/api/v1/documents": {
+      "get": {
+        "operationId": "DocumentsController_list_v1",
+        "parameters": [
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentPage"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Documents you can read, newest first, with ingestion status",
+        "tags": ["documents"]
+      }
+    },
+    "/api/v1/jobs/{jobId}": {
+      "get": {
+        "operationId": "DocumentsController_job_v1",
+        "parameters": [
+          {
+            "name": "jobId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobProgress"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such job of yours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Progress of a job you started",
+        "tags": ["documents"]
+      }
+    },
     "/api/v1/queries": {
       "query": {
         "tags": ["queries"],
@@ -344,6 +648,37 @@
         "additionalProperties": false,
         "description": "Body of `QUERY /api/v1/queries`. The reply is a server-sent event stream."
       },
+      "CompleteUploadRequest": {
+        "type": "object",
+        "properties": {
+          "visibility": {
+            "$ref": "#/components/schemas/UploadVisibility",
+            "description": "Defaults to `private`."
+          }
+        },
+        "additionalProperties": false,
+        "description": "`POST /api/v1/uploads/{id}/complete`, sent once every part is uploaded."
+      },
+      "CompleteUploadResponse": {
+        "type": "object",
+        "properties": {
+          "documentId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "documentVersionId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "jobId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/VersionStatus"
+          }
+        },
+        "required": ["documentId", "documentVersionId", "jobId", "status"],
+        "additionalProperties": false,
+        "description": "`POST /api/v1/uploads/{id}/complete`: the document, version and ingest job it created."
+      },
       "DependencyChecks": {
         "type": "object",
         "additionalProperties": {
@@ -391,6 +726,61 @@
         "additionalProperties": false,
         "description": "A seeded user the web app can act as when the backend runs with AUTH_MODE=dev (local only). Sent back as the `X-Docqa-Dev-User` header."
       },
+      "DocumentPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentSummary"
+            }
+          },
+          "nextCursor": {
+            "type": "string",
+            "description": "Absent on the last page."
+          }
+        },
+        "required": ["items"],
+        "additionalProperties": false,
+        "description": "`GET /api/v1/documents` response: a `Page<DocumentSummary>`, spelled out for the OpenAPI generator."
+      },
+      "DocumentSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/VersionStatus",
+            "description": "Status of the newest version: what the user sees."
+          },
+          "rejectionReason": {
+            "$ref": "#/components/schemas/RejectionReason"
+          },
+          "sizeBytes": {
+            "type": "number"
+          },
+          "mimeType": {
+            "type": "string"
+          },
+          "pageCount": {
+            "type": "number"
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/IsoDateTime"
+          },
+          "job": {
+            "$ref": "#/components/schemas/JobProgress",
+            "description": "The newest version's ingest job, while it exists."
+          }
+        },
+        "required": ["id", "title", "status", "sizeBytes", "createdAt"],
+        "additionalProperties": false,
+        "description": "One document in `GET /api/v1/documents`, newest first."
+      },
       "FeedbackRating": {
         "type": "string",
         "enum": ["up", "down"]
@@ -437,6 +827,42 @@
         "required": ["service", "version", "environment"],
         "additionalProperties": false,
         "description": "GET /api/v1/info — build/runtime metadata."
+      },
+      "IsoDateTime": {
+        "type": "string",
+        "description": "ISO-8601 timestamp with timezone, e.g. `\"2026-11-24T17:08:21.187Z\"`. Parse with `new Date()`."
+      },
+      "JobProgress": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/JobStatus"
+          },
+          "step": {
+            "type": "string",
+            "description": "Current step name, for example `extract` or `embed`."
+          },
+          "progressCurrent": {
+            "type": "number"
+          },
+          "progressTotal": {
+            "type": "number"
+          },
+          "errorCode": {
+            "type": "string",
+            "description": "Stable code when the job failed."
+          }
+        },
+        "required": ["id", "status"],
+        "additionalProperties": false,
+        "description": "Progress of a background job, for example \"extract 640 / 2000\" pages."
+      },
+      "JobStatus": {
+        "type": "string",
+        "enum": ["queued", "running", "succeeded", "failed", "cancelled"]
       },
       "LivenessResponse": {
         "type": "object",
@@ -525,6 +951,43 @@
         "additionalProperties": false,
         "description": "GET /api/v1/health/ready — readiness of the backend and its dependencies."
       },
+      "RejectionReason": {
+        "type": "string",
+        "enum": [
+          "too_large",
+          "too_many_pages",
+          "too_many_chunks",
+          "unsupported_type",
+          "encrypted",
+          "infected",
+          "duplicate",
+          "hash_mismatch",
+          "quota_exceeded"
+        ]
+      },
+      "StartUploadRequest": {
+        "type": "object",
+        "properties": {
+          "filename": {
+            "type": "string",
+            "description": "File name as the user chose it; becomes the document title."
+          },
+          "sizeBytes": {
+            "type": "number",
+            "description": "Exact size in bytes. Checked against the stored object at completion."
+          },
+          "mimeType": {
+            "$ref": "#/components/schemas/UploadMimeType"
+          },
+          "sha256": {
+            "type": "string",
+            "description": "Lowercase hex SHA-256 of the whole file, computed in the browser while reading it."
+          }
+        },
+        "required": ["filename", "sizeBytes", "mimeType", "sha256"],
+        "additionalProperties": false,
+        "description": "`POST /api/v1/uploads`: start a presigned multipart upload. Limits, quota and the duplicate rule (409) are checked here, before any bytes move."
+      },
       "SubmitFeedbackRequest": {
         "type": "object",
         "properties": {
@@ -540,9 +1003,91 @@
         "additionalProperties": false,
         "description": "Body of `PUT /api/v1/answers/{answerId}/feedback`. Sending it again replaces the rating."
       },
+      "UploadMimeType": {
+        "type": "string",
+        "enum": ["application/pdf", "text/plain", "text/markdown"]
+      },
+      "UploadPartUrl": {
+        "type": "object",
+        "properties": {
+          "partNumber": {
+            "type": "number",
+            "description": "1-based part number."
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": ["partNumber", "url"],
+        "additionalProperties": false,
+        "description": "A presigned URL for one part. PUT the part's bytes to it as-is."
+      },
+      "UploadPlan": {
+        "type": "object",
+        "properties": {
+          "uploadId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/UploadStatus"
+          },
+          "partSizeBytes": {
+            "type": "number",
+            "description": "Every part is this size except the last."
+          },
+          "partCount": {
+            "type": "number"
+          },
+          "uploadedParts": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "Parts the storage already holds; a resumed upload skips them."
+          },
+          "partUrls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UploadPartUrl"
+            },
+            "description": "URLs for the parts not uploaded yet. Each expires at `urlsExpireAt`."
+          },
+          "urlsExpireAt": {
+            "$ref": "#/components/schemas/IsoDateTime"
+          },
+          "expiresAt": {
+            "$ref": "#/components/schemas/IsoDateTime",
+            "description": "After this the upload is abandoned and its parts are deleted."
+          }
+        },
+        "required": [
+          "uploadId",
+          "status",
+          "partSizeBytes",
+          "partCount",
+          "uploadedParts",
+          "partUrls",
+          "urlsExpireAt",
+          "expiresAt"
+        ],
+        "additionalProperties": false,
+        "description": "The parts the client still has to send, with fresh presigned URLs."
+      },
+      "UploadStatus": {
+        "type": "string",
+        "enum": ["initiated", "completed", "aborted", "expired"]
+      },
+      "UploadVisibility": {
+        "type": "string",
+        "enum": ["private", "tenant"]
+      },
       "UserRole": {
         "type": "string",
         "enum": ["member", "admin"]
+      },
+      "VersionStatus": {
+        "type": "string",
+        "enum": ["pending", "scanning", "processing", "ready", "failed", "rejected"]
       }
     }
   }
