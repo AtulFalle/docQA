@@ -24,13 +24,21 @@ _MISSING = {"404", "NoSuchKey", "NotFound"}
 
 @runtime_checkable
 class _Readable(Protocol):
-    def read(self, size: int) -> bytes: ...
+    def read(self, size: int) -> bytes:
+        """Return up to ``size`` bytes; empty at the end of the stream."""
 
 
 class _S3(Protocol):
-    def get_object(self, **kwargs: object) -> dict[str, object]: ...
-    def copy_object(self, **kwargs: object) -> dict[str, object]: ...
-    def delete_object(self, **kwargs: object) -> dict[str, object]: ...
+    """The boto3 S3 client calls this module uses."""
+
+    def get_object(self, **kwargs: object) -> dict[str, object]:
+        """Return the object with a streaming ``Body``."""
+
+    def copy_object(self, **kwargs: object) -> dict[str, object]:
+        """Copy an object on the server."""
+
+    def delete_object(self, **kwargs: object) -> dict[str, object]:
+        """Delete an object."""
 
 
 @dataclass(frozen=True, slots=True)
