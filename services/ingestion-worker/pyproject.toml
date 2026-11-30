@@ -5,8 +5,11 @@ description = "docQA Temporal workers (ingestion pipeline)"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "boto3==1.44.3",
+    "botocore==1.44.3",
     "docqa-core",
     "opentelemetry-api>=1.27",
+    "qdrant-client~=1.12.1",
     "sqlalchemy[asyncio]>=2.0.35",
     "temporalio>=1.8",
 ]

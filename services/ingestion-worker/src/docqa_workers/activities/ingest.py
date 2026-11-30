@@ -1,12 +1,46 @@
-"""Ingestion activities (stubs)."""
+"""Ingestion activities: all the I/O of turning an uploaded file into searchable chunks.
 
-from dataclasses import dataclass
+Steps pass object keys and small values only, never file contents (Temporal message limits,
+ADR 0006 §8). The file is kept in a local cache while a version is ingested; a step that runs
+on a fresh worker downloads it again. Every step is safe to run twice.
+
+``prepare``: stream the file from quarantine while hashing it, check size, hash, real type and
+page count, promote it to ``raw/`` and mark the version processing.
+``index_batch``: read 50 pages, chunk, embed, upsert chunks in Postgres and points in Qdrant,
+record progress.
+``finalize``: drop leftovers past the last chunk, mark the version ready and current.
+"""
+
+import contextlib
+import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from pathlib import Path
 
 from temporalio import activity
+from temporalio.exceptions import ApplicationError
 
+from docqa_core.config import IngestSettings
+from docqa_core.domain.documents import Document, Heading
+from docqa_core.domain.errors import (
+    ConfigError,
+    DocumentRejectedError,
+    InvalidInputError,
+    NotFoundError,
+)
+from docqa_core.ingestion import detect_media_type, embedding_text, open_pages
 from docqa_core.logging import get_logger
+from docqa_core.providers import Chunker, Embedder
+from docqa_core.qdrant_index import QdrantIndex
+from docqa_core.value_sets import Distance, RejectionReason
+from docqa_workers.object_store import ObjectStore
+from docqa_workers.search_index import EmbedderSpec, IndexTarget
+from docqa_workers.versions import Extracted, VersionContext, VersionStore
 
 log = get_logger(__name__)
+
+REJECTED = "DocumentRejected"
+"""ApplicationError type for a rejection; its first detail is the RejectionReason."""
 
 
 @dataclass
@@ -27,70 +61,257 @@ class IngestResult:
     stages_completed: list[str]
 
 
-def _log_stage(stage: str, params: IngestInput) -> str:
-    log.info(
-        "ingest.stage",
-        stage=stage,
-        tenant_id=params.tenant_id,
-        document_id=params.document_id,
-        document_version_id=params.document_version_id,
-    )
-    return stage
+@dataclass
+class Prepared:
+    """The checked file, ready to be read in batches."""
+
+    object_key: str
+    media_type: str
+    page_count: int
+    batch_pages: int
 
 
-@activity.defn
-async def validate_document(params: IngestInput) -> str:
-    """Validate the raw object (stub).
+@dataclass
+class BatchInput:
+    """One batch of pages to index, and where the previous batch left off."""
 
-    Returns:
-        The stage name.
-    """
-    # TODO(M1): verify object exists, size/mime limits, malware scan, dedupe by content hash.
-    return _log_stage("validate_document", params)
-
-
-@activity.defn
-async def extract_document(params: IngestInput) -> str:
-    """Extract structured text (stub).
-
-    Returns:
-        The stage name.
-    """
-    # TODO(M1): parse the raw object into structured text/layout (OCR fallback).
-    return _log_stage("extract_document", params)
+    params: IngestInput
+    prepared: Prepared
+    first_page: int
+    last_page: int
+    first_ordinal: int
+    headings: list[Heading] = field(default_factory=list)
 
 
-@activity.defn
-async def chunk_document(params: IngestInput) -> str:
-    """Split the document into chunks (stub).
+@dataclass
+class BatchResult:
+    """Where the next batch continues."""
 
-    Returns:
-        The stage name.
-    """
-    # TODO(M1): hierarchical chunking with section paths and page ranges.
-    return _log_stage("chunk_document", params)
+    next_ordinal: int
+    headings: list[Heading]
 
 
-@activity.defn
-async def embed_chunks(params: IngestInput) -> str:
-    """Embed chunks (stub).
+@dataclass
+class FinalizeInput:
+    """The finished version and how many chunks it has."""
 
-    Returns:
-        The stage name.
-    """
-    # TODO(M1): batch-embed chunks with the configured embedding model.
-    return _log_stage("embed_chunks", params)
+    params: IngestInput
+    chunk_count: int
 
 
-@activity.defn
-async def index_chunks(params: IngestInput) -> str:
-    """Index chunks and vectors (stub).
+@dataclass
+class OutcomeInput:
+    """How a version ended when it did not become ready."""
 
-    Returns:
-        The stage name.
-    """
-    # TODO(M1): upsert vectors to Qdrant and chunks to Postgres; mark version ready.
-    return _log_stage("index_chunks", params)
+    params: IngestInput
+    rejection_reason: str | None
+    error_code: str
+    message: str
 
 
-ALL_ACTIVITIES = [validate_document, extract_document, chunk_document, embed_chunks, index_chunks]
+@dataclass
+class IngestDeps:
+    """What the activities use, built once when the worker starts."""
+
+    versions: VersionStore
+    storage: ObjectStore
+    embedder: Embedder
+    chunker: Chunker
+    embedder_spec: EmbedderSpec
+    settings: IngestSettings
+    index_for: Callable[[IndexTarget], QdrantIndex]
+    resolve_index: Callable[[EmbedderSpec], Awaitable[IndexTarget]]
+
+
+async def _translated[T](fn: Callable[[], Awaitable[T]]) -> T:
+    """Turn domain errors into Temporal errors: rejections and bad input are never retried."""
+    try:
+        return await fn()
+    except DocumentRejectedError as exc:
+        raise ApplicationError(
+            exc.message, exc.reason.value, type=REJECTED, non_retryable=True
+        ) from exc
+    except (InvalidInputError, ConfigError, NotFoundError) as exc:
+        raise ApplicationError(exc.message, type=exc.code, non_retryable=True) from exc
+
+
+class IngestActivities:
+    """The ingest steps, bound to the worker's stores and providers."""
+
+    def __init__(self, deps: IngestDeps) -> None:
+        """Keep the dependencies; the search index is resolved on first use."""
+        self._deps = deps
+        self._target: IndexTarget | None = None
+        self._index: QdrantIndex | None = None
+
+    @activity.defn(name="prepare_version")
+    async def prepare_version(self, params: IngestInput) -> Prepared:
+        """Check the uploaded file and move it from quarantine to raw storage."""
+        return await _translated(lambda: self._prepare(params))
+
+    @activity.defn(name="index_batch")
+    async def index_batch(self, batch: BatchInput) -> BatchResult:
+        """Read, chunk, embed and store one batch of pages."""
+        return await _translated(lambda: self._index_batch(batch))
+
+    @activity.defn(name="finalize_version")
+    async def finalize_version(self, final: FinalizeInput) -> None:
+        """Mark the version ready and current."""
+        await _translated(lambda: self._finalize(final))
+
+    @activity.defn(name="record_outcome")
+    async def record_outcome(self, outcome: OutcomeInput) -> None:
+        """Mark the version rejected or failed, and drop its local copy."""
+        ctx = await self._deps.versions.context(*_ids(outcome.params))
+        if outcome.rejection_reason is not None:
+            reason = RejectionReason(outcome.rejection_reason)
+            await self._deps.versions.reject(ctx, reason, outcome.message)
+        else:
+            await self._deps.versions.fail(ctx, outcome.error_code, outcome.message)
+        self._cache_path(ctx.version_id).unlink(missing_ok=True)
+
+    async def _prepare(self, params: IngestInput) -> Prepared:
+        ctx = await self._deps.versions.context(*_ids(params))
+        source_key = ctx.quarantine_key or ctx.object_key
+        if source_key is None:
+            raise InvalidInputError("the version has no stored file")
+        local = await self._deps.storage.download(source_key, self._cache_path(ctx.version_id))
+        activity.heartbeat("downloaded")
+        _check_file(ctx, local.size_bytes, local.sha256)
+        media_type = detect_media_type(local.head, ctx.declared_mime or "")
+        if media_type is None:
+            raise DocumentRejectedError(
+                RejectionReason.UNSUPPORTED_TYPE, "the file is not a PDF, text or Markdown file"
+            )
+        pages = open_pages(local.path, media_type)
+        try:
+            page_count = pages.page_count
+        finally:
+            pages.close()
+        self._check_pages(ctx, page_count)
+        raw_key = f"raw/{ctx.tenant_id}/{ctx.version_id}"
+        if ctx.quarantine_key is not None:
+            await self._deps.storage.promote(ctx.quarantine_key, raw_key)
+        await self._deps.versions.start_processing(
+            ctx,
+            Extracted(
+                content_hash=local.sha256,
+                detected_mime=media_type,
+                object_key=raw_key,
+                page_count=page_count,
+                parser="pypdf" if media_type == "application/pdf" else "text",
+            ),
+        )
+        log.info("ingest.prepared", document_version_id=str(ctx.version_id), pages=page_count)
+        return Prepared(
+            object_key=raw_key,
+            media_type=media_type,
+            page_count=page_count,
+            batch_pages=self._deps.settings.batch_pages,
+        )
+
+    async def _index_batch(self, batch: BatchInput) -> BatchResult:
+        deps = self._deps
+        ctx = await deps.versions.context(*_ids(batch.params))
+        path = await self._local_copy(ctx, batch.prepared.object_key)
+        source = open_pages(path, batch.prepared.media_type)
+        try:
+            pages = source.read(batch.first_page, batch.last_page)
+        finally:
+            source.close()
+        document = Document(
+            id=ctx.document_id,
+            tenant_id=ctx.tenant_id,
+            version_id=ctx.version_id,
+            title=ctx.title,
+            acl_principals=ctx.acl_principals,
+        )
+        chunked = deps.chunker.chunk_pages(
+            document, pages, first_ordinal=batch.first_ordinal, headings=tuple(batch.headings)
+        )
+        self._check_chunks(ctx, chunked.next_ordinal)
+        vectors = await deps.embedder.embed_documents([embedding_text(c) for c in chunked.chunks])
+        activity.heartbeat(batch.last_page)
+        await deps.versions.save_chunks(ctx, chunked.chunks, deps.chunker.version)
+        await (await self._qdrant()).upsert(chunked.chunks, vectors)
+        await deps.versions.progress(
+            ctx,
+            uuid.UUID(batch.params.job_id),
+            step="index",
+            current=batch.last_page,
+            total=batch.prepared.page_count,
+        )
+        return BatchResult(next_ordinal=chunked.next_ordinal, headings=list(chunked.headings))
+
+    async def _finalize(self, final: FinalizeInput) -> None:
+        ctx = await self._deps.versions.context(*_ids(final.params))
+        index = await self._qdrant()
+        await index.delete_version(
+            tenant_id=ctx.tenant_id,
+            document_version_id=ctx.version_id,
+            from_ordinal=final.chunk_count,
+        )
+        target = self._target
+        if target is None:  # set by _qdrant(); keeps mypy and the reader certain
+            raise ConfigError("search index not resolved")
+        await self._deps.versions.finish(
+            ctx, chunk_count=final.chunk_count, index_id=target.index_id
+        )
+        self._cache_path(ctx.version_id).unlink(missing_ok=True)
+        log.info("ingest.ready", document_version_id=str(ctx.version_id), chunks=final.chunk_count)
+
+    async def _qdrant(self) -> QdrantIndex:
+        if self._index is None:
+            target = await self._deps.resolve_index(self._deps.embedder_spec)
+            index = self._deps.index_for(target)
+            await index.ensure_collection(dimension=target.dimension, distance=Distance.COSINE)
+            self._target, self._index = target, index
+        return self._index
+
+    async def _local_copy(self, ctx: VersionContext, object_key: str) -> Path:
+        path = self._cache_path(ctx.version_id)
+        if not path.exists():
+            await self._deps.storage.download(object_key, path)
+        return path
+
+    def _cache_path(self, version_id: uuid.UUID) -> Path:
+        return self._deps.settings.cache_dir / str(version_id)
+
+    def _check_pages(self, ctx: VersionContext, page_count: int) -> None:
+        limit = min(ctx.max_pages or self._deps.settings.max_pages, self._deps.settings.max_pages)
+        if page_count > limit:
+            raise DocumentRejectedError(
+                RejectionReason.TOO_MANY_PAGES, f"{page_count} pages; the limit is {limit}"
+            )
+        if page_count == 0:
+            raise DocumentRejectedError(RejectionReason.UNSUPPORTED_TYPE, "the file has no pages")
+
+    def _check_chunks(self, ctx: VersionContext, chunk_count: int) -> None:
+        settings = self._deps.settings
+        limit = min(ctx.max_chunks or settings.max_chunks, settings.max_chunks)
+        if chunk_count > limit:
+            raise DocumentRejectedError(
+                RejectionReason.TOO_MANY_CHUNKS, f"more than {limit} chunks"
+            )
+
+    async def aclose(self) -> None:
+        """Close the Qdrant client if one was opened."""
+        if self._index is not None:
+            with contextlib.suppress(Exception):  # shutting down; nothing useful to do on error
+                await self._index.aclose()
+
+
+def _check_file(ctx: VersionContext, size_bytes: int, sha256: str) -> None:
+    if size_bytes != ctx.size_bytes:
+        raise DocumentRejectedError(
+            RejectionReason.HASH_MISMATCH,
+            f"stored {size_bytes} bytes but {ctx.size_bytes} were uploaded",
+        )
+    if ctx.declared_sha256 is not None and sha256 != ctx.declared_sha256:
+        raise DocumentRejectedError(
+            RejectionReason.HASH_MISMATCH, "the file's SHA-256 differs from the declared one"
+        )
+
+
+def _ids(params: IngestInput) -> tuple[uuid.UUID, uuid.UUID]:
+    return uuid.UUID(params.tenant_id), uuid.UUID(params.document_version_id)

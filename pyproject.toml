@@ -159,6 +159,10 @@ ignore_missing_imports = true
 module = ["yaml", "yaml.*"]   # PyYAML ships no type hints; yaml_file.py treats its output as object
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+module = ["boto3", "boto3.*", "botocore", "botocore.*"]   # no type hints; object_store.py types the client with a Protocol
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["libs/py-core/tests", "services/ai-api/tests", "services/ingestion-worker/tests", "eval/tests"]
 asyncio_mode = "auto"

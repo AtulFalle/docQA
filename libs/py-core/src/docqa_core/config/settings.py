@@ -15,6 +15,7 @@ Sources, highest priority first:
 import os
 from functools import lru_cache
 from pathlib import Path
+from tempfile import gettempdir
 from typing import Any, Literal, Self
 
 from pydantic import (
@@ -81,6 +82,22 @@ class DispatcherSettings(BaseModel):
     poll_interval_s: float = Field(default=2.0, gt=0, le=60)
 
 
+class IngestSettings(BaseModel):
+    """How the worker ingests a document version (ADR 0006 §6 and §8)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    # Pages per batch: each batch is read, chunked, embedded and stored, then progress is saved.
+    batch_pages: int = Field(default=50, ge=1, le=1000)
+    # Deployment defaults; tenant_settings may set lower values.
+    max_pages: int = Field(default=5000, ge=1, le=10_000)
+    max_chunks: int = Field(default=100_000, ge=1, le=200_000)
+    # Where the worker keeps a local copy of the file while it is ingested.
+    cache_dir: Path = Path(gettempdir()) / "docqa-ingest"
+    # Collection name prefix in Qdrant; the rest is derived from the embedder.
+    collection_prefix: str = Field(default="chunks", pattern=r"^[a-z][a-z0-9_]{0,30}$")
+
+
 class LangfuseSettings(BaseModel):
     """Where ai-api sends LLM traces, and whether prompts and answers go with them."""
 
@@ -132,6 +149,7 @@ class Settings(BaseSettings):
     answering: AnsweringSettings = Field(default_factory=AnsweringSettings)
     langfuse: LangfuseSettings = Field(default_factory=LangfuseSettings)
     dispatcher: DispatcherSettings = Field(default_factory=DispatcherSettings)
+    ingest: IngestSettings = Field(default_factory=IngestSettings)
     # How ai-api learns who is asking. "signed_token" (PR-804) is the default and, until it
     # exists, rejects every query: fail closed. "dev_headers" trusts plain X-Docqa-* headers and
     # is refused outside env=local.

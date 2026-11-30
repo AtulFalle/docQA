@@ -3,9 +3,17 @@
 Both are CPU-bound and synchronous; workers run them in an activity, off the event loop.
 """
 
+from collections.abc import Sequence
 from typing import Protocol, runtime_checkable
 
-from docqa_core.domain.documents import Chunk, Document, ParsedDocument
+from docqa_core.domain.documents import (
+    Chunk,
+    ChunkBatch,
+    Document,
+    Heading,
+    ParsedDocument,
+    ParsedPage,
+)
 from docqa_core.registry import Registry
 
 
@@ -38,6 +46,20 @@ class Chunker(Protocol):
 
         Chunk ids are derived from the version, ordinal and text, so re-chunking the same
         version yields the same ids (idempotent ingestion).
+        """
+
+    def chunk_pages(
+        self,
+        document: Document,
+        pages: Sequence[ParsedPage],
+        *,
+        first_ordinal: int = 0,
+        headings: tuple[Heading, ...] = (),
+    ) -> ChunkBatch:
+        """Chunk one batch of pages, continuing from the previous batch.
+
+        ``first_ordinal`` and ``headings`` come from the previous batch's ``ChunkBatch``, so
+        chunking a document batch by batch gives the same chunks as ``chunk`` all at once.
         """
 
 

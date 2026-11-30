@@ -7,6 +7,8 @@ Services raise these; the edges translate them (HTTP status in the API, non-retr
 
 from typing import ClassVar
 
+from docqa_core.value_sets import RejectionReason
+
 
 class DocqaError(Exception):
     """Base class for every docQA domain error."""
@@ -114,3 +116,22 @@ class ContextTooLongError(ProviderError):
     """The prompt does not fit the model's context window. Retrying cannot help."""
 
     code = "context_too_long"
+
+
+class DocumentRejectedError(InvalidInputError):
+    """A document version breaks a rule it can never pass (ADR 0006): never retried.
+
+    The ``reason`` is stored on the version as its ``rejection_reason``.
+    """
+
+    code = "document_rejected"
+
+    def __init__(self, reason: RejectionReason, message: str) -> None:
+        """Create the error.
+
+        Args:
+            reason: Why the version is rejected.
+            message: Safe, human-readable detail. Never include document text.
+        """
+        super().__init__(message, retryable=False)
+        self.reason = reason
