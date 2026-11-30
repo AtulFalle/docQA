@@ -7,8 +7,9 @@ the name on a résumé, then still reach the vector (plan v1, section 5).
 
 from dataclasses import dataclass
 
-from docqa_core.domain.documents import Chunk, Document
+from docqa_core.domain.documents import Document
 from docqa_core.domain.errors import UnsupportedMediaTypeError
+from docqa_core.ingestion import embedding_text
 from docqa_core.providers import Chunker, Embedder, Parser, VectorStore
 
 EMBED_BATCH = 64
@@ -41,10 +42,3 @@ class Indexer:
             vectors = await self.embedder.embed_documents([embedding_text(c) for c in batch])
             await self.vector_store.upsert(batch, vectors)
         return len(chunks)
-
-
-def embedding_text(chunk: Chunk) -> str:
-    """Return the text to embed: the section path as a header line, then the chunk text."""
-    if not chunk.section_path:
-        return chunk.text
-    return f"{' > '.join(chunk.section_path)}\n{chunk.text}"

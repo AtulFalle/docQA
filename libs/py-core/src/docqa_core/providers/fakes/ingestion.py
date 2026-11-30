@@ -7,8 +7,16 @@ token-aware recursive chunker arrive in M2 (PR-201, PR-202) behind the same inte
 import hashlib
 import re
 import uuid
+from collections.abc import Sequence
 
-from docqa_core.domain.documents import Chunk, Document, ParsedDocument, ParsedPage
+from docqa_core.domain.documents import (
+    Chunk,
+    ChunkBatch,
+    Document,
+    Heading,
+    ParsedDocument,
+    ParsedPage,
+)
 from docqa_core.domain.errors import ConfigError, InvalidInputError, UnsupportedMediaTypeError
 from docqa_core.providers.ingestion import chunkers, parsers
 
@@ -93,18 +101,34 @@ class ParagraphChunker:
 
     def chunk(self, parsed: ParsedDocument) -> list[Chunk]:
         """Return the chunks in reading order."""
+        return list(self.chunk_pages(parsed.document, parsed.pages).chunks)
+
+    def chunk_pages(
+        self,
+        document: Document,
+        pages: Sequence[ParsedPage],
+        *,
+        first_ordinal: int = 0,
+        headings: tuple[Heading, ...] = (),
+    ) -> ChunkBatch:
+        """Chunk one batch of pages, continuing the numbering and section path."""
         chunks: list[Chunk] = []
-        headings: list[tuple[int, str]] = []
-        for page in parsed.pages:
+        outline = list(headings)
+        for page in pages:
             for paragraph in _PARAGRAPH_BREAK.split(page.text):
                 text = paragraph.strip()
                 heading = _HEADING.match(text) if "\n" not in text else None
                 if heading:
-                    _push_heading(headings, len(heading.group(1)), heading.group(2))
+                    _push_heading(outline, Heading(len(heading.group(1)), heading.group(2)))
                     continue
                 for piece in _split(text, self._max_chars):
-                    chunks.append(self._make(parsed.document, len(chunks), piece, page, headings))
-        return chunks
+                    ordinal = first_ordinal + len(chunks)
+                    chunks.append(self._make(document, ordinal, piece, page, outline))
+        return ChunkBatch(
+            chunks=tuple(chunks),
+            next_ordinal=first_ordinal + len(chunks),
+            headings=tuple(outline),
+        )
 
     def _make(
         self,
@@ -112,7 +136,7 @@ class ParagraphChunker:
         ordinal: int,
         text: str,
         page: ParsedPage,
-        headings: list[tuple[int, str]],
+        headings: list[Heading],
     ) -> Chunk:
         text_hash = hashlib.sha256(text.encode()).hexdigest()[:16]
         return Chunk(
@@ -124,15 +148,15 @@ class ParagraphChunker:
             text=text,
             page_start=page.number,
             page_end=page.number,
-            section_path=tuple(title for _, title in headings),
+            section_path=tuple(h.title for h in headings),
             acl_principals=document.acl_principals,
         )
 
 
-def _push_heading(headings: list[tuple[int, str]], level: int, title: str) -> None:
-    while headings and headings[-1][0] >= level:
+def _push_heading(headings: list[Heading], heading: Heading) -> None:
+    while headings and headings[-1].level >= heading.level:
         headings.pop()
-    headings.append((level, title))
+    headings.append(heading)
 
 
 def _split(text: str, max_chars: int) -> list[str]:

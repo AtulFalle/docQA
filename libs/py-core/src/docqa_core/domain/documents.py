@@ -50,6 +50,27 @@ class ParsedDocument:
         require(numbers == list(range(1, len(numbers) + 1)), "pages must run 1, 2, 3, ...")
 
 
+@dataclass(frozen=True, slots=True)
+class Heading:
+    """A section heading in force while chunking; level 1 is the outermost."""
+
+    level: int
+    title: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ChunkBatch:
+    """The chunks of one batch of pages, and what the next batch needs to continue.
+
+    Large documents are chunked 50 pages at a time; ``next_ordinal`` and ``headings`` carry the
+    numbering and the section path across batches, so the result equals chunking at once.
+    """
+
+    chunks: tuple["Chunk", ...]
+    next_ordinal: int
+    headings: tuple[Heading, ...] = ()
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Chunk:
     """A piece of one document version, the unit that is embedded and retrieved."""

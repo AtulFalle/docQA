@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+from collections.abc import Callable
 
 from temporalio.client import Client, Interceptor
 from temporalio.worker import Worker
@@ -10,8 +11,9 @@ from docqa_core.config import Settings, get_settings
 from docqa_core.db.session import make_engine, make_sessionmaker
 from docqa_core.logging import configure_logging, get_logger
 from docqa_core.telemetry import setup_telemetry, shutdown_telemetry
-from docqa_workers.activities.ingest import ALL_ACTIVITIES
+from docqa_workers.activities.ingest import IngestActivities
 from docqa_workers.activities.jobs import JobActivities
+from docqa_workers.container import build_ingest_activities
 from docqa_workers.dispatcher import Dispatcher
 from docqa_workers.jobs import JobStore
 from docqa_workers.log_context import LogContextInterceptor
@@ -31,12 +33,14 @@ async def run_worker(settings: Settings) -> None:
         interceptors=interceptors,
     )
     engine = make_engine(settings.database_url)
-    jobs = JobStore(make_sessionmaker(engine))
+    sessions = make_sessionmaker(engine)
+    jobs = JobStore(sessions)
+    ingest = build_ingest_activities(settings, sessions)
     worker = Worker(
         client,
         task_queue=settings.temporal_task_queue,
         workflows=[IngestDocumentWorkflow],
-        activities=[*ALL_ACTIVITIES, JobActivities(jobs).finish_job],
+        activities=[*_ingest_steps(ingest), JobActivities(jobs).finish_job],
         interceptors=[LogContextInterceptor()],
     )
     get_logger(__name__).info(
@@ -56,7 +60,17 @@ async def run_worker(settings: Settings) -> None:
                 )
                 _ = tasks.create_task(dispatcher.run_forever())
     finally:
+        await ingest.aclose()
         await engine.dispose()
+
+
+def _ingest_steps(ingest: IngestActivities) -> list[Callable[..., object]]:
+    return [
+        ingest.prepare_version,
+        ingest.index_batch,
+        ingest.finalize_version,
+        ingest.record_outcome,
+    ]
 
 
 def main() -> None:
