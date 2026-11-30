@@ -14,6 +14,12 @@ plugins: []
 # Which implementation backs each interface, and the keyword parameters it is built with.
 # Every interface defaults to its fake. Override one from the environment with, for example,
 # DOCQA_PROVIDERS__LLM__NAME=openai_compat
+#
+# Local models through Ollama: add "docqa_core.providers.ollama" to plugins, then use
+#   llm:      {name: ollama, params: {model: llama3.2, connection: {base_url: "http://localhost:11434"}}}
+#   embedder: {name: ollama, params: {model: nomic-embed-text, dimension: 768}}
+# connection also takes timeout_s, max_retries and max_concurrency. From a container, the
+# host's Ollama is at http://host.docker.internal:11434.
 providers:
   llm:
     name: fake
