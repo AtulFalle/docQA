@@ -18,8 +18,14 @@ plugins: []
 # Local models through Ollama: add "docqa_core.providers.ollama" to plugins, then use
 #   llm:      {name: ollama, params: {model: llama3.2, connection: {base_url: "http://localhost:11434"}}}
 #   embedder: {name: ollama, params: {model: nomic-embed-text, dimension: 768}}
-# connection also takes timeout_s, max_retries and max_concurrency. From a container, the
-# host's Ollama is at http://host.docker.internal:11434.
+# OpenAI-compatible servers (llama.cpp llama-server, vLLM): add
+# "docqa_core.providers.openai_compat" to plugins, then use
+#   llm:      {name: openai_compat, params: {model: qwen, connection: {base_url: "http://gpu-box:8080/v1"}}}
+#   embedder: {name: openai_compat, params: {dimension: 768, connection: {base_url: "http://gpu-box:8081/v1"}}}
+# For llama.cpp, start the embedding server with --embeddings, and bind with --host 0.0.0.0 to
+# reach it from another machine. Set dimension to the embedding model's vector size.
+# connection also takes api_key, timeout_s, max_retries and max_concurrency. From a container,
+# the host's Ollama is at http://host.docker.internal:11434.
 providers:
   llm:
     name: fake

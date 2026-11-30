@@ -6,13 +6,14 @@ from pydantic import BaseModel, Field, JsonValue
 
 from docqa_core.domain.errors import ProviderUnavailableError
 from docqa_core.domain.llm import FinishReason, LLMDelta, LLMRequest, LLMResponse, Usage
+from docqa_core.providers._http import ProviderHttp, parse_connection
 from docqa_core.providers.llm import llms
-from docqa_core.providers.ollama._http import OllamaHttp, parse_connection
 from docqa_core.value_sets import UsageKind
 
 DEFAULT_LLM_MODEL = "llama3.2"
 _CHAT_PATH = "/api/chat"
-_PROVIDER = "ollama"
+_LABEL = "ollama"
+DEFAULT_BASE_URL = "http://localhost:11434"
 
 
 class _ChatMessage(BaseModel):
@@ -35,7 +36,7 @@ class OllamaLLM:
     """Generates text with a model pulled into Ollama, for example ``llama3.2``.
 
     ``connection`` holds ``base_url``, ``timeout_s``, ``max_retries`` and ``max_concurrency``
-    (see ``OllamaConnection``). ``http`` replaces the connection pool in tests.
+    (see ``HttpConnection``). ``http`` replaces the connection pool in tests.
     """
 
     def __init__(
@@ -43,7 +44,7 @@ class OllamaLLM:
         *,
         model: str = DEFAULT_LLM_MODEL,
         connection: Mapping[str, JsonValue] | None = None,
-        http: OllamaHttp | None = None,
+        http: ProviderHttp | None = None,
     ) -> None:
         """Configure the model and the server.
 
@@ -51,7 +52,10 @@ class OllamaLLM:
             ConfigError: If the connection settings are invalid.
         """
         self.model = model
-        self._http = http or OllamaHttp(parse_connection(connection))
+        self._http = http or ProviderHttp(
+            parse_connection(connection, label=_LABEL, default_base_url=DEFAULT_BASE_URL),
+            label=_LABEL,
+        )
 
     async def generate(self, request: LLMRequest) -> LLMResponse:
         """Return the whole reply at once."""
@@ -62,7 +66,8 @@ class OllamaLLM:
         """Yield the reply piece by piece, then the full response with usage."""
         pieces: list[str] = []
         payload = self._payload(request, stream=True)
-        async for chunk in self._http.stream(_CHAT_PATH, payload, _ChatChunk):
+        async for line in self._http.stream_lines(_CHAT_PATH, payload):
+            chunk = self._http.parse(_ChatChunk, line, _CHAT_PATH)
             if chunk.message.content:
                 pieces.append(chunk.message.content)
                 yield LLMDelta(chunk.message.content)
@@ -97,7 +102,7 @@ class OllamaLLM:
             model=model,
             usage=Usage(
                 kind=UsageKind.GENERATION,
-                provider=_PROVIDER,
+                provider=_LABEL,
                 model=model,
                 input_tokens=chunk.prompt_eval_count,
                 output_tokens=chunk.eval_count,
