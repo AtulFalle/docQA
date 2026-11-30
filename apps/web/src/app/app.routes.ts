@@ -13,6 +13,12 @@ export const appRoutes: Route[] = [
         loadComponent: () => import('./features/ask/ask-page').then((m) => m.AskPage),
     },
     {
+        path: 'documents',
+        title: 'Documents',
+        loadComponent: () =>
+            import('./features/documents/documents-page').then((m) => m.DocumentsPage),
+    },
+    {
         path: '**',
         title: 'Page not found',
         loadComponent: () =>

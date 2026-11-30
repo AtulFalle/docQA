@@ -1,0 +1,13 @@
+<el-stack gap="6">
+    <h1 class="el-text-h2 documents__title">Documents</h1>
+
+    @if (hasUser()) {
+        <dq-upload-panel />
+        <dq-document-table />
+    } @else {
+        <el-alert color="info">
+            Choose a local development user on the <a routerLink="/ask">Ask page</a> first; uploads
+            and documents belong to that user.
+        </el-alert>
+    }
+</el-stack>

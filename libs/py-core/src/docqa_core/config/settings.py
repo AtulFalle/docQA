@@ -68,6 +68,19 @@ class AnsweringSettings(BaseModel):
     max_output_tokens: int = Field(default=512, ge=16, le=8192)
 
 
+class DispatcherSettings(BaseModel):
+    """How the worker admits queued jobs (``admit_jobs()``, ADR 0006 6D) and starts workflows."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    enabled: bool = True
+    # Running jobs per tenant unless tenant_settings.max_running_jobs says otherwise.
+    per_tenant_running: int = Field(default=3, ge=1, le=1000)
+    # Running jobs across all tenants.
+    global_running: int = Field(default=20, ge=1, le=10_000)
+    poll_interval_s: float = Field(default=2.0, gt=0, le=60)
+
+
 class LangfuseSettings(BaseModel):
     """Where ai-api sends LLM traces, and whether prompts and answers go with them."""
 
@@ -118,6 +131,7 @@ class Settings(BaseSettings):
     providers: ProvidersSettings = Field(default_factory=ProvidersSettings)
     answering: AnsweringSettings = Field(default_factory=AnsweringSettings)
     langfuse: LangfuseSettings = Field(default_factory=LangfuseSettings)
+    dispatcher: DispatcherSettings = Field(default_factory=DispatcherSettings)
     # How ai-api learns who is asking. "signed_token" (PR-804) is the default and, until it
     # exists, rejects every query: fail closed. "dev_headers" trusts plain X-Docqa-* headers and
     # is refused outside env=local.

@@ -27,6 +27,20 @@ const baseSchema = z.object({
     QUERY_TIMEOUT_MS: z.coerce.number().int().min(1000).max(600_000).default(120_000),
     /** How long an Idempotency-Key replays the same query. */
     IDEMPOTENCY_TTL_SECONDS: z.coerce.number().int().min(60).max(604_800).default(86_400),
+    /** Object storage (RustFS, S3 API) the backend talks to directly. */
+    S3_ENDPOINT_URL: z.url().default('http://localhost:9000'),
+    /**
+     * Browser-facing origin that presigned part URLs are signed for. The web server (or the
+     * Angular dev proxy) forwards `/<bucket>/…` from that origin to storage with the Host
+     * header unchanged, so the signature verifies and the page's CSP stays `connect-src 'self'`.
+     */
+    S3_PUBLIC_URL: z.url().default('http://localhost:4200'),
+    S3_REGION: z.string().min(1).default('us-east-1'),
+    S3_ACCESS_KEY: z.string().min(1).default('rustfsadmin'),
+    S3_SECRET_KEY: z.string().min(1).default('rustfsadmin'),
+    S3_BUCKET: z.string().min(3).default('docqa-raw'),
+    /** Timeout for one storage call from the backend (not the browser's part uploads). */
+    S3_TIMEOUT_MS: z.coerce.number().int().min(500).max(120_000).default(10_000),
     /** Langfuse, for feedback scores on answer traces. Off unless both keys are set. */
     LANGFUSE_HOST: z.url().default('http://localhost:3001'),
     LANGFUSE_PUBLIC_KEY: z.string().min(1).optional(),

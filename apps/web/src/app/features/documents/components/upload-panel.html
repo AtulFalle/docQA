@@ -1,0 +1,69 @@
+<el-stack gap="3">
+    <h2 class="el-text-h4">Upload</h2>
+
+    <el-file-upload
+        [(files)]="picked"
+        multiple
+        [accept]="accept"
+        browseLabel="Choose files"
+        dropTitle="Drop documents here"
+    >
+        PDF, text or Markdown, up to 1 GB each. Large files upload in parts and resume if
+        interrupted.
+    </el-file-upload>
+
+    <el-stack direction="row" justify="between" align="center" wrap>
+        <el-slide-toggle [(checked)]="shareWithTenant" inputId="share-with-tenant">
+            Everyone in my organisation can read these
+        </el-slide-toggle>
+        <el-button iconStart="upload" [disabled]="picked().length === 0" (click)="upload()">
+            Upload
+        </el-button>
+    </el-stack>
+
+    @if (skipped().length > 0) {
+        <el-alert color="warning"
+            >Not uploaded (type not accepted): {{ skipped().join(', ') }}</el-alert
+        >
+    }
+
+    @if (rows().length > 0) {
+        <el-list ariaLabel="Uploads" size="sm" aria-live="polite">
+            @for (row of rows(); track row.id) {
+                <el-list-item>
+                    <span elListTitle>{{ row.name }}</span>
+                    <span
+                        elListDescription
+                        class="upload-panel__status"
+                        [class.upload-panel__status--failed]="row.failed"
+                        >{{ row.text }}</span
+                    >
+                    @if (row.percent !== null) {
+                        <el-progress
+                            [value]="row.percent"
+                            size="sm"
+                            [attr.aria-label]="'Progress of ' + row.name"
+                        />
+                    }
+                    <el-stack elListTrailing direction="row" gap="2">
+                        @if (row.canRetry) {
+                            <el-button variant="secondary" size="sm" (click)="retry(row.id)"
+                                >Retry</el-button
+                            >
+                        }
+                        @if (row.canCancel) {
+                            <el-button variant="ghost" size="sm" (click)="cancel(row.id)"
+                                >Cancel</el-button
+                            >
+                        }
+                    </el-stack>
+                </el-list-item>
+            }
+        </el-list>
+        @if (hasFinished()) {
+            <el-button variant="ghost" size="sm" (click)="clearFinished()"
+                >Clear finished</el-button
+            >
+        }
+    }
+</el-stack>

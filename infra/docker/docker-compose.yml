@@ -202,6 +202,11 @@ services:
       LANGFUSE_HOST: http://langfuse:3000
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-docqa-local}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-docqa-local}
+      # Uploads: the backend talks to RustFS directly, and signs part URLs for the web origin
+      # (http://localhost:8088), whose nginx forwards /docqa-raw/ to RustFS.
+      S3_ENDPOINT_URL: http://rustfs:9000
+      S3_PUBLIC_URL: http://localhost:8088
+      S3_BUCKET: docqa-raw
     ports:
       - '3000:3000'
     depends_on:
@@ -209,6 +214,8 @@ services:
         condition: service_completed_successfully
       redis:
         condition: service_started
+      rustfs-init:
+        condition: service_completed_successfully
       ai-api:
         condition: service_started
 
@@ -220,6 +227,8 @@ services:
     image: docqa-web:local
     environment:
       BACKEND_URL: http://backend:3000
+      STORAGE_URL: http://rustfs:9000
+      STORAGE_BUCKET: docqa-raw
     ports:
       - '8088:8080' # open http://localhost:8088 (8080 is the Temporal UI)
     depends_on:
@@ -269,7 +278,11 @@ services:
     environment:
       <<: *app-env
     depends_on:
-      - temporal
+      temporal:
+        condition: service_started
+      # The dispatcher calls admit_jobs(), which the migration creates.
+      backend-migrate:
+        condition: service_completed_successfully
 
 volumes:
   postgres_data:

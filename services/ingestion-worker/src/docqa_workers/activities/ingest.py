@@ -11,8 +11,9 @@ log = get_logger(__name__)
 
 @dataclass
 class IngestInput:
-    """Identifies the document version an activity operates on."""
+    """Identifies the job and the document version an activity operates on."""
 
+    job_id: str
     tenant_id: str
     document_id: str
     document_version_id: str

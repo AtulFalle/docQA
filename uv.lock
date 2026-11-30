@@ -484,12 +484,16 @@ version = "0.1.0"
 source = { editable = "services/ingestion-worker" }
 dependencies = [
     { name = "docqa-core" },
+    { name = "opentelemetry-api" },
+    { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "temporalio" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "docqa-core", editable = "libs/py-core" },
+    { name = "opentelemetry-api", specifier = ">=1.27" },
+    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.35" },
     { name = "temporalio", specifier = ">=1.8" },
 ]
 

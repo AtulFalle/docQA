@@ -3,14 +3,20 @@ export type ContractName =
     | 'AnswerDeltaEvent'
     | 'ApiErrorResponse'
     | 'AskQuestionRequest'
+    | 'CompleteUploadRequest'
+    | 'CompleteUploadResponse'
     | 'DevUser'
+    | 'DocumentPage'
     | 'FeedbackResponse'
     | 'InfoResponse'
+    | 'JobProgress'
     | 'LivenessResponse'
     | 'QueryAnswer'
     | 'QueryStartedEvent'
     | 'ReadinessResponse'
-    | 'SubmitFeedbackRequest';
+    | 'StartUploadRequest'
+    | 'SubmitFeedbackRequest'
+    | 'UploadPlan';
 
 /**
  * Points a response at a model in @docqa/contracts. `make contracts` fills in

@@ -1,0 +1,8 @@
+// Widgets come from ng-elemental; only the failed-upload state here.
+.upload-panel {
+    &__status {
+        &--failed {
+            color: var(--el-color-error);
+        }
+    }
+}

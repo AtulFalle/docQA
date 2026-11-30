@@ -1,0 +1,45 @@
+<el-stack gap="3">
+    <el-stack direction="row" justify="between" align="center" wrap>
+        <h2 id="documents-heading" class="el-text-h4">Your documents</h2>
+        <el-button variant="ghost" size="sm" iconStart="rotate" (click)="refresh()"
+            >Refresh</el-button
+        >
+    </el-stack>
+
+    @if (error(); as message) {
+        <el-alert color="error">{{ message }}</el-alert>
+    }
+
+    <el-table
+        [data]="rows()"
+        [loading]="loading()"
+        [empty]="empty()"
+        ariaLabel="Your documents"
+        size="sm"
+    >
+        <el-table-column name="title" label="Document" />
+        <el-table-column name="status" label="Status">
+            <ng-template elTableCell let-row>
+                @if (row | documentRow; as r) {
+                    <el-chip [color]="r.statusColor" appearance="filled">{{
+                        r.statusLabel
+                    }}</el-chip>
+                }
+            </ng-template>
+        </el-table-column>
+        <el-table-column name="detail" label="Progress" />
+        <el-table-column name="size" label="Size" align="end" />
+        <el-table-column name="createdAt" label="Uploaded">
+            <ng-template elTableCell let-row>
+                @if (row | documentRow; as r) {
+                    {{ r.createdAt | date: 'medium' }}
+                }
+            </ng-template>
+        </el-table-column>
+        <p elTableEmpty class="el-text-muted">No documents yet. Upload one above.</p>
+    </el-table>
+
+    @if (list.hasMore()) {
+        <el-button variant="secondary" (click)="loadMore()">Load more</el-button>
+    }
+</el-stack>

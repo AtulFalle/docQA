@@ -2,12 +2,18 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import {
     type AskQuestionRequest,
+    type CompleteUploadRequest,
+    type CompleteUploadResponse,
     type DevUser,
+    type DocumentPage,
     type FeedbackResponse,
     type InfoResponse,
+    type JobProgress,
     type LivenessResponse,
     type ReadinessResponse,
+    type StartUploadRequest,
     type SubmitFeedbackRequest,
+    type UploadPlan,
 } from '@docqa/contracts';
 import { type Observable, catchError, of, throwError } from 'rxjs';
 import { DevSession } from '../auth/dev-session';
@@ -86,5 +92,36 @@ export class ApiClient {
     /** Rates an answer; rating again replaces the earlier rating. */
     rate(answerId: string, body: SubmitFeedbackRequest): Observable<FeedbackResponse> {
         return this.http.put<FeedbackResponse>(`${BASE}/answers/${answerId}/feedback`, body);
+    }
+
+    /** Starts a presigned multipart upload; limits and duplicates are checked here. */
+    startUpload(body: StartUploadRequest): Observable<UploadPlan> {
+        return this.http.post<UploadPlan>(`${BASE}/uploads`, body);
+    }
+
+    /** Parts already stored and fresh URLs for the rest, to resume an upload. */
+    uploadPlan(uploadId: string): Observable<UploadPlan> {
+        return this.http.get<UploadPlan>(`${BASE}/uploads/${uploadId}`);
+    }
+
+    completeUpload(
+        uploadId: string,
+        body: CompleteUploadRequest,
+    ): Observable<CompleteUploadResponse> {
+        return this.http.post<CompleteUploadResponse>(`${BASE}/uploads/${uploadId}/complete`, body);
+    }
+
+    abortUpload(uploadId: string): Observable<void> {
+        return this.http.delete<void>(`${BASE}/uploads/${uploadId}`);
+    }
+
+    /** Documents the user can read, newest first. */
+    documents(cursor?: string): Observable<DocumentPage> {
+        const params: Record<string, string> = cursor ? { cursor } : {};
+        return this.http.get<DocumentPage>(`${BASE}/documents`, { params });
+    }
+
+    job(jobId: string): Observable<JobProgress> {
+        return this.http.get<JobProgress>(`${BASE}/jobs/${jobId}`);
     }
 }

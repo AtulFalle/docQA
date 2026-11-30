@@ -7,15 +7,19 @@ from temporalio.client import Client, Interceptor
 from temporalio.worker import Worker
 
 from docqa_core.config import Settings, get_settings
+from docqa_core.db.session import make_engine, make_sessionmaker
 from docqa_core.logging import configure_logging, get_logger
 from docqa_core.telemetry import setup_telemetry, shutdown_telemetry
 from docqa_workers.activities.ingest import ALL_ACTIVITIES
+from docqa_workers.activities.jobs import JobActivities
+from docqa_workers.dispatcher import Dispatcher
+from docqa_workers.jobs import JobStore
 from docqa_workers.log_context import LogContextInterceptor
 from docqa_workers.workflows.ingest import IngestDocumentWorkflow
 
 
 async def run_worker(settings: Settings) -> None:
-    """Connect to Temporal and run the ingestion worker until cancelled."""
+    """Connect to Temporal and run the ingestion worker (and the dispatcher) until cancelled."""
     interceptors: list[Interceptor] = []
     if settings.otel_enabled:
         from temporalio.contrib.opentelemetry import TracingInterceptor
@@ -26,11 +30,13 @@ async def run_worker(settings: Settings) -> None:
         namespace=settings.temporal_namespace,
         interceptors=interceptors,
     )
+    engine = make_engine(settings.database_url)
+    jobs = JobStore(make_sessionmaker(engine))
     worker = Worker(
         client,
         task_queue=settings.temporal_task_queue,
         workflows=[IngestDocumentWorkflow],
-        activities=ALL_ACTIVITIES,
+        activities=[*ALL_ACTIVITIES, JobActivities(jobs).finish_job],
         interceptors=[LogContextInterceptor()],
     )
     get_logger(__name__).info(
@@ -38,7 +44,19 @@ async def run_worker(settings: Settings) -> None:
         task_queue=settings.temporal_task_queue,
         address=settings.temporal_address,
     )
-    await worker.run()
+    try:
+        async with asyncio.TaskGroup() as tasks:
+            _worker = tasks.create_task(worker.run())
+            if settings.dispatcher.enabled:
+                dispatcher = Dispatcher(
+                    jobs=jobs,
+                    client=client,
+                    task_queue=settings.temporal_task_queue,
+                    settings=settings.dispatcher,
+                )
+                _dispatching = tasks.create_task(dispatcher.run_forever())
+    finally:
+        await engine.dispose()
 
 
 def main() -> None:
