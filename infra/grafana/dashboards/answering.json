@@ -608,6 +608,112 @@
       }
     },
     {
+      "type": "timeseries",
+      "title": "Search latency by source (p95)",
+      "description": "Hybrid retrieval: Qdrant vector search and Postgres full-text search, each with the ACL pre-filter.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le, source) (rate(docqa_retrieval_search_duration_seconds_bucket{service_name=\"docqa-ai-api\"}[5m])))",
+          "legendFormat": "{{source}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 23,
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Visible hits per question by source",
+      "description": "Mean candidates per question from each search and after fusion. Fused hits are loaded from Postgres, so stale vector hits drop out here.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (source) (rate(docqa_retrieval_hits_sum{service_name=\"docqa-ai-api\"}[5m])) / sum by (source) (rate(docqa_retrieval_hits_count{service_name=\"docqa-ai-api\"}[5m]))",
+          "legendFormat": "{{source}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 24,
+      "gridPos": {
+        "x": 12,
+        "y": 21,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
       "type": "row",
       "title": "Product (Postgres analytics views)",
       "collapsed": false,
@@ -615,7 +721,7 @@
       "id": 11,
       "gridPos": {
         "x": 0,
-        "y": 21,
+        "y": 29,
         "w": 24,
         "h": 1
       }
@@ -670,7 +776,7 @@
       "id": 12,
       "gridPos": {
         "x": 0,
-        "y": 22,
+        "y": 30,
         "w": 12,
         "h": 8
       }
@@ -725,7 +831,7 @@
       "id": 13,
       "gridPos": {
         "x": 12,
-        "y": 22,
+        "y": 30,
         "w": 12,
         "h": 8
       }
@@ -795,7 +901,7 @@
       "id": 14,
       "gridPos": {
         "x": 0,
-        "y": 30,
+        "y": 38,
         "w": 12,
         "h": 8
       }
@@ -836,7 +942,7 @@
       "id": 15,
       "gridPos": {
         "x": 12,
-        "y": 30,
+        "y": 38,
         "w": 12,
         "h": 8
       }
@@ -894,7 +1000,7 @@
       "id": 16,
       "gridPos": {
         "x": 0,
-        "y": 38,
+        "y": 46,
         "w": 6,
         "h": 5
       }
@@ -952,7 +1058,7 @@
       "id": 17,
       "gridPos": {
         "x": 6,
-        "y": 38,
+        "y": 46,
         "w": 6,
         "h": 5
       }
@@ -993,7 +1099,7 @@
       "id": 18,
       "gridPos": {
         "x": 12,
-        "y": 38,
+        "y": 46,
         "w": 12,
         "h": 5
       }
@@ -1006,7 +1112,7 @@
       "id": 19,
       "gridPos": {
         "x": 0,
-        "y": 43,
+        "y": 51,
         "w": 24,
         "h": 1
       }
@@ -1059,7 +1165,7 @@
       "id": 20,
       "gridPos": {
         "x": 0,
-        "y": 44,
+        "y": 52,
         "w": 8,
         "h": 8
       }
@@ -1121,7 +1227,7 @@
       "id": 21,
       "gridPos": {
         "x": 8,
-        "y": 44,
+        "y": 52,
         "w": 8,
         "h": 8
       }
@@ -1183,7 +1289,7 @@
       "id": 22,
       "gridPos": {
         "x": 16,
-        "y": 44,
+        "y": 52,
         "w": 8,
         "h": 8
       }

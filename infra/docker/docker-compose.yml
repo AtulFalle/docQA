@@ -246,10 +246,11 @@ services:
     environment:
       <<: *app-env
       DOCQA_SERVICE_NAME: docqa-ai-api
-      # Local only (refused outside env=local): trust X-Docqa-* principal headers and serve the
-      # sample corpus from the in-memory fake stack until real ingestion lands (M2).
+      # Local only (refused outside env=local): trust X-Docqa-* principal headers.
       DOCQA_INTERNAL_AUTH: dev_headers
-      DOCQA_DEV_CORPUS_DIR: /corpus
+      # Qdrant vectors plus Postgres full-text search over ingested documents. /corpus is for
+      # `python -m docqa_ai_api.seed /corpus`, which indexes the sample corpus the same way.
+      DOCQA_RETRIEVAL__MODE: hybrid
       # LLM traces. capture_content sends prompts and answers too; refused outside env=local.
       DOCQA_LANGFUSE__ENABLED: 'true'
       DOCQA_LANGFUSE__HOST: http://langfuse:3000
@@ -263,6 +264,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      qdrant:
+        condition: service_started
       backend-migrate:
         condition: service_completed_successfully
 

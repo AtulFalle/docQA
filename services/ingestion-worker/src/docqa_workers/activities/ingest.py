@@ -32,9 +32,9 @@ from docqa_core.ingestion import detect_media_type, embedding_text, open_pages
 from docqa_core.logging import get_logger
 from docqa_core.providers import Chunker, Embedder
 from docqa_core.qdrant_index import QdrantIndex
+from docqa_core.search_index import EmbedderSpec, IndexTarget
 from docqa_core.value_sets import Distance, RejectionReason
 from docqa_workers.object_store import ObjectStore
-from docqa_workers.search_index import EmbedderSpec, IndexTarget
 from docqa_workers.versions import Extracted, VersionContext, VersionStore
 
 log = get_logger(__name__)

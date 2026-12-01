@@ -6,13 +6,26 @@ come from ``settings.plugins``. Construction errors (unknown name, bad parameter
 raise ``ConfigError`` at startup.
 """
 
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+
+from qdrant_client import AsyncQdrantClient
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from docqa_ai_api.observability import AnswerMetrics, AnswerObserver, build_sink
 from docqa_ai_api.services.answering import Answerer
+from docqa_ai_api.services.chunk_store import ChunkStore
 from docqa_ai_api.services.indexing import Indexer
-from docqa_ai_api.services.retrieval import Retriever
+from docqa_ai_api.services.retrieval import (
+    CandidateSearch,
+    HybridSearch,
+    Retriever,
+    SearchMetrics,
+    VectorSearch,
+)
 from docqa_core.config import ProviderSettings, Settings
+from docqa_core.db import make_sessionmaker
+from docqa_core.domain.errors import ConfigError
 from docqa_core.providers import (
     Chunker,
     Embedder,
@@ -27,7 +40,9 @@ from docqa_core.providers import (
     rerankers,
     vector_stores,
 )
+from docqa_core.qdrant_index import QdrantIndex
 from docqa_core.registry import Registry, import_plugins
+from docqa_core.search_index import active_index
 
 BUILTIN_PROVIDER_MODULES = ("docqa_core.providers.fakes",)
 
@@ -46,15 +61,20 @@ class Container:
     indexer: Indexer
     answerer: Answerer
     observer: AnswerObserver
+    closers: tuple[Callable[[], Awaitable[None]], ...] = field(default=())
 
     async def aclose(self) -> None:
         """Release provider resources and send the Langfuse events still queued."""
         await self.observer.aclose()
         await self.llm.aclose()
+        for close in self.closers:
+            await close()
 
 
-def build_container(settings: Settings) -> Container:
+def build_container(settings: Settings, engine: AsyncEngine | None = None) -> Container:
     """Build every provider and service from ``settings``.
+
+    ``engine`` is the ai-api database; ``retrieval.mode=hybrid`` needs it.
 
     Raises:
         ConfigError: If a provider name is unknown, a parameter is wrong or a plugin is missing.
@@ -67,7 +87,23 @@ def build_container(settings: Settings) -> Container:
     reranker = _create(rerankers, chosen.reranker)
     parser = _create(parsers, chosen.parser)
     chunker = _create(chunkers, chosen.chunker)
-    retriever = Retriever(embedder=embedder, vector_store=vector_store, reranker=reranker)
+    closers: list[Callable[[], Awaitable[None]]] = []
+    search: CandidateSearch = VectorSearch(embedder=embedder, vector_store=vector_store)
+    if settings.retrieval.mode == "hybrid":
+        if engine is None:
+            raise ConfigError("retrieval.mode=hybrid needs the database engine")
+        qdrant = AsyncQdrantClient(url=settings.qdrant_url, timeout=10)
+        closers.append(qdrant.close)
+        sessions = make_sessionmaker(engine)
+        search = HybridSearch(
+            embedder=embedder,
+            chunks=ChunkStore(engine),
+            lookup_index=lambda: active_index(sessions),
+            open_index=lambda collection: QdrantIndex(qdrant, collection),
+            metrics=SearchMetrics.create(),
+            rrf_k=settings.retrieval.rrf_k,
+        )
+    retriever = Retriever(search=search, reranker=reranker)
     return Container(
         llm=llm,
         embedder=embedder,
@@ -86,6 +122,7 @@ def build_container(settings: Settings) -> Container:
             capture_content=settings.langfuse.capture_content,
             environment=settings.env,
         ),
+        closers=tuple(closers),
     )
 
 

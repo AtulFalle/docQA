@@ -69,6 +69,20 @@ class AnsweringSettings(BaseModel):
     max_output_tokens: int = Field(default=512, ge=16, le=8192)
 
 
+class RetrievalSettings(BaseModel):
+    """Where ai-api searches (Discussion #164, PR 6).
+
+    ``memory``: the configured ``vector_store`` provider, the fake in tests and with
+    ``dev_corpus_dir``. ``hybrid``: Qdrant vectors and Postgres full-text search over what the
+    worker ingested, fused with reciprocal rank fusion (``rrf_k``), both with the ACL pre-filter.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    mode: Literal["memory", "hybrid"] = "memory"
+    rrf_k: int = Field(default=60, ge=1, le=1000)
+
+
 class DispatcherSettings(BaseModel):
     """How the worker admits queued jobs (``admit_jobs()``, ADR 0006 6D) and starts workflows."""
 
@@ -147,6 +161,7 @@ class Settings(BaseSettings):
     plugins: list[str] = Field(default_factory=list)
     providers: ProvidersSettings = Field(default_factory=ProvidersSettings)
     answering: AnsweringSettings = Field(default_factory=AnsweringSettings)
+    retrieval: RetrievalSettings = Field(default_factory=RetrievalSettings)
     langfuse: LangfuseSettings = Field(default_factory=LangfuseSettings)
     dispatcher: DispatcherSettings = Field(default_factory=DispatcherSettings)
     ingest: IngestSettings = Field(default_factory=IngestSettings)
@@ -157,6 +172,12 @@ class Settings(BaseSettings):
     # Local only: index this Markdown corpus (with its manifest.json) into the fake stack at
     # startup, for example eval/corpus/sample.
     dev_corpus_dir: Path | None = None
+
+    @model_validator(mode="after")
+    def _dev_corpus_needs_memory_retrieval(self) -> Self:
+        if self.dev_corpus_dir is not None and self.retrieval.mode != "memory":
+            raise ValueError("dev_corpus_dir loads the in-memory store; use retrieval.mode=memory")
+        return self
 
     @model_validator(mode="after")
     def _dev_features_are_local_only(self) -> Self:

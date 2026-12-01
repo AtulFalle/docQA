@@ -20,7 +20,7 @@ from docqa_ai_api.services.answering import (
     renumber_citations,
 )
 from docqa_ai_api.services.indexing import Indexer
-from docqa_ai_api.services.retrieval import Retriever
+from docqa_ai_api.services.retrieval import Retriever, VectorSearch
 from docqa_core.config import AnsweringSettings
 from docqa_core.domain import Chunk, Principal, ScoredChunk
 from docqa_core.providers.fakes import (
@@ -53,7 +53,9 @@ async def make_answerer(llm: FakeLLM | None = None, **settings: object) -> Answe
         vector_store=store,
     )
     await load_dev_corpus(indexer, CORPUS)
-    retriever = Retriever(embedder=embedder, vector_store=store, reranker=LexicalReranker())
+    retriever = Retriever(
+        search=VectorSearch(embedder=embedder, vector_store=store), reranker=LexicalReranker()
+    )
     return Answerer(
         retriever=retriever,
         llm=llm or FakeLLM(),

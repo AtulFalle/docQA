@@ -5,8 +5,12 @@ in memory from ``dev_corpus_dir``, with the same ids (``dev_corpus.py``) and the
 chunker (``settings.providers``). Citations from ai-api therefore point at real rows, and the
 backend can join them to document titles.
 
-Each run replaces the dev tenants: it deletes them (their rows cascade) and inserts them again,
-so it is safe to repeat. It refuses to run unless ``DOCQA_ENV=local``.
+With ``retrieval.mode=hybrid`` it also embeds the chunks into the active Qdrant index, as the
+worker would, creating the index if there is none, so hybrid search finds the dev corpus.
+
+Each run replaces the dev tenants: it deletes them (their rows cascade, their Qdrant points are
+deleted) and inserts them again, so it is safe to repeat. It refuses to run unless
+``DOCQA_ENV=local``.
 """
 
 import asyncio
@@ -15,6 +19,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from qdrant_client import AsyncQdrantClient
 from sqlalchemy import TextClause, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
@@ -30,13 +35,18 @@ from docqa_ai_api.dev_corpus import (
     read_manifest,
 )
 from docqa_core.config import Settings, get_settings
-from docqa_core.db import make_engine
+from docqa_core.db import make_engine, make_sessionmaker
 from docqa_core.domain.documents import Chunk
 from docqa_core.domain.errors import ConfigError
-from docqa_core.providers import Chunker, Parser
+from docqa_core.ingestion import embedding_text
+from docqa_core.providers import Chunker, Embedder, Parser
+from docqa_core.qdrant_index import QdrantIndex
+from docqa_core.search_index import EmbedderSpec, resolve_index
+from docqa_core.value_sets import Distance
 
 DEFAULT_CORPUS = Path("eval/corpus/sample")
 DEV_ISSUER = "docqa-dev"
+EMBED_BATCH = 64
 # usage_events and jobs have no foreign key to tenants, so they are deleted explicitly.
 _DELETE_UNLINKED = (
     text("DELETE FROM usage_events WHERE tenant_id = :t"),
@@ -62,20 +72,52 @@ class SeedSummary:
 
 async def seed_dev_corpus(
     engine: AsyncEngine, *, parser: Parser, chunker: Chunker, directory: Path
-) -> SeedSummary:
-    """Replace each manifest tenant with its users, groups, documents, ACLs and chunks."""
+) -> tuple[SeedSummary, list[Chunk]]:
+    """Replace each manifest tenant with its users, groups, documents, ACLs and chunks.
+
+    Returns the summary and every chunk written, for the vector index.
+    """
     by_tenant: dict[str, list[CorpusEntry]] = {}
     for entry in read_manifest(directory):
         by_tenant.setdefault(entry.tenant, []).append(entry)
-    users = documents = chunks = 0
+    users = documents = 0
+    written: list[Chunk] = []
     async with engine.begin() as conn:
         for tenant, entries in sorted(by_tenant.items()):
             await _reset_tenant(conn, tenant)
             users += await _insert_people(conn, tenant, entries)
             for entry in entries:
-                chunks += await _insert_document(conn, entry, parser=parser, chunker=chunker)
+                written += await _insert_document(conn, entry, parser=parser, chunker=chunker)
                 documents += 1
-    return SeedSummary(tenants=len(by_tenant), users=users, documents=documents, chunks=chunks)
+    summary = SeedSummary(
+        tenants=len(by_tenant), users=users, documents=documents, chunks=len(written)
+    )
+    return summary, written
+
+
+async def index_chunks(
+    engine: AsyncEngine,
+    chunks: list[Chunk],
+    *,
+    embedder: Embedder,
+    spec: EmbedderSpec,
+    qdrant_url: str,
+    prefix: str,
+) -> None:
+    """Replace the seeded tenants' points in the active Qdrant index with ``chunks``."""
+    target = await resolve_index(make_sessionmaker(engine), spec, prefix=prefix)
+    client = AsyncQdrantClient(url=qdrant_url, timeout=30)
+    index = QdrantIndex(client, target.collection)
+    try:
+        await index.ensure_collection(dimension=target.dimension, distance=Distance.COSINE)
+        for tenant_id in sorted({chunk.tenant_id for chunk in chunks}, key=str):
+            await index.delete_tenant(tenant_id)
+        for start in range(0, len(chunks), EMBED_BATCH):
+            batch = chunks[start : start + EMBED_BATCH]
+            vectors = await embedder.embed_documents([embedding_text(c) for c in batch])
+            await index.upsert(batch, vectors)
+    finally:
+        await index.aclose()
 
 
 async def _reset_tenant(conn: AsyncConnection, tenant: str) -> None:
@@ -134,7 +176,7 @@ async def _insert_people(conn: AsyncConnection, tenant: str, entries: list[Corpu
 
 async def _insert_document(
     conn: AsyncConnection, entry: CorpusEntry, *, parser: Parser, chunker: Chunker
-) -> int:
+) -> list[Chunk]:
     document = entry.document
     content = entry.path.read_bytes()
     parsed = parser.parse(document, content, media_type=MEDIA_TYPE)
@@ -165,7 +207,7 @@ async def _insert_document(
     await conn.execute(text("UPDATE documents SET current_version_id = :v WHERE id = :d"), ids)
     await _execute_many(conn, _INSERT_ACL, [_acl_row(entry, group) for group in entry.groups])
     await _execute_many(conn, _INSERT_CHUNK, [_chunk_row(c, chunker.version) for c in chunks])
-    return len(chunks)
+    return chunks
 
 
 _INSERT_ACL = text(
@@ -216,12 +258,28 @@ async def run(settings: Settings, directory: Path) -> SeedSummary:
     """
     if settings.env != "local":
         raise ConfigError("the dev seed only runs with DOCQA_ENV=local")
-    container = build_container(settings)
     engine = make_engine(settings.database_url)
+    container = build_container(settings, engine)
     try:
-        return await seed_dev_corpus(
+        summary, chunks = await seed_dev_corpus(
             engine, parser=container.parser, chunker=container.chunker, directory=directory
         )
+        if settings.retrieval.mode == "hybrid":
+            spec = EmbedderSpec(
+                provider=settings.providers.embedder.name,
+                model=container.embedder.model,
+                dimension=container.embedder.dimension,
+                chunker_version=container.chunker.version,
+            )
+            await index_chunks(
+                engine,
+                chunks,
+                embedder=container.embedder,
+                spec=spec,
+                qdrant_url=settings.qdrant_url,
+                prefix=settings.ingest.collection_prefix,
+            )
+        return summary
     finally:
         await engine.dispose()
         await container.aclose()

@@ -46,8 +46,8 @@ backend: ## Run the NestJS backend only (:3000)
 db-migrate: ## Apply Prisma migrations (apps/backend/prisma)
 	pnpm db:migrate
 
-seed: ## Load the sample corpus into Postgres as the dev tenant (DOCQA_ENV=local; replaces it)
-	uv run python -m docqa_ai_api.seed eval/corpus/sample
+seed: ## Load the sample corpus into Postgres and Qdrant as the dev tenant (DOCQA_ENV=local; replaces it)
+	DOCQA_RETRIEVAL__MODE=hybrid uv run python -m docqa_ai_api.seed eval/corpus/sample
 
 db-migrate-dev: ## Create a new Prisma migration from schema changes
 	pnpm db:migrate:dev

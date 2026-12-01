@@ -6,10 +6,12 @@ filters on ``tenant_id`` and ``acl_principals`` before ranking (Discussion #164,
 """
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from uuid import UUID
 
 from qdrant_client import AsyncQdrantClient, models
 
+from docqa_core.domain.access import Principal
 from docqa_core.domain.documents import Chunk
 from docqa_core.domain.errors import ConfigError, InvalidInputError
 from docqa_core.value_sets import Distance
@@ -21,6 +23,34 @@ _DISTANCES = {
 }
 # Payload fields search filters on; each gets a keyword index.
 _KEYWORD_FIELDS = ("tenant_id", "document_id", "document_version_id", "acl_principals")
+
+
+@dataclass(frozen=True, slots=True)
+class VectorHit:
+    """One search result: the chunk id and its similarity. Postgres holds the rest."""
+
+    chunk_id: UUID
+    score: float
+
+
+def visibility_filter(principal: Principal) -> models.Filter:
+    """The pre-filter for ``principal``: its tenant, and its principal set unless it is an admin.
+
+    The same rule as ``Principal.can_access`` and the Postgres keyword search, applied inside
+    the vector search so hidden chunks never affect ranking (ADR 0006, section 5).
+    """
+    conditions: list[models.Condition] = [
+        models.FieldCondition(
+            key="tenant_id", match=models.MatchValue(value=str(principal.tenant_id))
+        )
+    ]
+    if not principal.is_tenant_admin:
+        conditions.append(
+            models.FieldCondition(
+                key="acl_principals", match=models.MatchAny(any=list(principal.acl_principals()))
+            )
+        )
+    return models.Filter(must=conditions)
 
 
 def point_payload(chunk: Chunk) -> dict[str, object]:
@@ -37,7 +67,7 @@ def point_payload(chunk: Chunk) -> dict[str, object]:
 
 
 class QdrantIndex:
-    """One collection: create it, write a version's points, delete them."""
+    """One collection: create it, write and search a version's points, delete them."""
 
     def __init__(self, client: AsyncQdrantClient, collection: str) -> None:
         """Use ``collection`` through ``client``."""
@@ -87,6 +117,37 @@ class QdrantIndex:
             for chunk, vector in zip(chunks, vectors, strict=True)
         ]
         await self._client.upsert(self.collection, points=points, wait=True)
+
+    async def search(
+        self, vector: Sequence[float], *, principal: Principal, limit: int
+    ) -> list[VectorHit]:
+        """Return up to ``limit`` chunk ids visible to ``principal``, most similar first."""
+        result = await self._client.query_points(
+            self.collection,
+            query=list(vector),
+            query_filter=visibility_filter(principal),
+            limit=limit,
+            with_payload=False,
+        )
+        return [
+            VectorHit(chunk_id=UUID(str(point.id)), score=point.score) for point in result.points
+        ]
+
+    async def delete_tenant(self, tenant_id: UUID) -> None:
+        """Delete every point of one tenant (the dev seed replaces whole tenants)."""
+        await self._client.delete(
+            self.collection,
+            points_selector=models.FilterSelector(
+                filter=models.Filter(
+                    must=[
+                        models.FieldCondition(
+                            key="tenant_id", match=models.MatchValue(value=str(tenant_id))
+                        )
+                    ]
+                )
+            ),
+            wait=True,
+        )
 
     async def delete_version(
         self, *, tenant_id: UUID, document_version_id: UUID, from_ordinal: int = 0
