@@ -93,7 +93,7 @@ class DispatcherSettings(BaseModel):
     per_tenant_running: int = Field(default=3, ge=1, le=1000)
     # Running jobs across all tenants.
     global_running: int = Field(default=20, ge=1, le=10_000)
-    poll_interval_s: float = Field(default=2.0, gt=0, le=60)
+    poll_interval_s: float = Field(default=0.5, gt=0, le=60)
 
 
 class IngestSettings(BaseModel):

@@ -81,6 +81,22 @@ def test_admit_jobs_shares_slots_fairly_between_tenants(
     assert per_tenant == {a: 3, b: 2}
 
 
+def test_admit_jobs_lets_a_lone_tenant_use_every_free_slot(
+    engine: Engine, tenants: TenantFactory
+) -> None:
+    a = tenants.make()
+    with as_role(engine, "docqa_worker", a) as conn:
+        conn.execute(
+            text(
+                "INSERT INTO jobs (tenant_id, kind) SELECT :t, 'ingest' FROM generate_series(1, 5)"
+            ),
+            {"t": a},
+        )
+    with as_role(engine, "docqa_worker", None) as conn:
+        admitted = conn.execute(text("SELECT job_tenant_id FROM admit_jobs(3, 1000)")).all()
+    assert [t for (t,) in admitted] == [a] * 5
+
+
 def test_only_the_worker_may_admit_jobs(engine: Engine) -> None:
     with (
         pytest.raises(Exception, match="permission denied"),
