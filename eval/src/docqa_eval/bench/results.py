@@ -43,9 +43,14 @@ class GoalResult:
 class ResultsStore:
     """A benchmark run's rows, written as they are produced."""
 
-    def __init__(self, dsn: str) -> None:
+    def __init__(self, conn: psycopg.Connection[Any]) -> None:
+        """Write through ``conn`` (autocommit), for example from ``ResultsStore.connect``."""
+        self._conn = conn
+
+    @classmethod
+    def connect(cls, dsn: str) -> "ResultsStore":
         """Connect to the docQA database (owner or a role with write access to ``bench``)."""
-        self._conn = psycopg.connect(dsn, autocommit=True)
+        return cls(psycopg.connect(dsn, autocommit=True))
 
     def close(self) -> None:
         """Close the connection."""

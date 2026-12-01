@@ -75,7 +75,7 @@ def report(results: list[GoalResult]) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run one scenario; exit 0 when every goal passed, 1 when any failed, 2 on errors."""
     args = _parser().parse_args(argv)
-    store = ResultsStore(args.dsn)
+    store = ResultsStore.connect(args.dsn)
     client = BackendClient(args.backend, dev_user=args.dev_user, token=args.token)
     commit = _cli(["git", "rev-parse", "--short", "HEAD"])
     config = {

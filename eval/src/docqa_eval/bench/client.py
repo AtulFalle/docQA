@@ -40,7 +40,12 @@ class BackendClient:
     """A thin client for the parts of the backend API the bench uses."""
 
     def __init__(
-        self, base_url: str, *, dev_user: str | None = None, token: str | None = None
+        self,
+        base_url: str,
+        *,
+        dev_user: str | None = None,
+        token: str | None = None,
+        transport: httpx.BaseTransport | None = None,
     ) -> None:
         """Talk to ``base_url`` (for example http://localhost:3000) as one user."""
         headers: dict[str, str] = {}
@@ -48,9 +53,11 @@ class BackendClient:
             headers["Authorization"] = f"Bearer {token}"
         elif dev_user:
             headers[DEV_USER_HEADER] = dev_user
-        self._api = httpx.Client(base_url=f"{base_url}/api/v1", headers=headers, timeout=120)
+        self._api = httpx.Client(
+            base_url=f"{base_url}/api/v1", headers=headers, timeout=120, transport=transport
+        )
         # Part URLs are presigned for the web origin; they carry their own auth.
-        self._storage = httpx.Client(timeout=300)
+        self._storage = httpx.Client(timeout=300, transport=transport)
 
     def close(self) -> None:
         """Close both HTTP clients."""
