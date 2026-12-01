@@ -83,6 +83,22 @@ class RetrievalSettings(BaseModel):
     mode: Literal["memory", "hybrid"] = "memory"
 
 
+class CacheSettings(BaseModel):
+    """Redis caches for questions (Discussion #179, G4); hybrid retrieval only.
+
+    Query embeddings are keyed by model and text. Answers are keyed by tenant, the asker's
+    principal set, the question, the model and prompt, and the tenant's content revision (the
+    latest ``documents.updated_at``), so an upload, delete or access change is never answered
+    from the cache.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    enabled: bool = False
+    answer_ttl_s: int = Field(default=3600, ge=1, le=7 * 86400)
+    embedding_ttl_s: int = Field(default=86400, ge=1, le=30 * 86400)
+
+
 class DispatcherSettings(BaseModel):
     """How the worker admits queued jobs (``admit_jobs()``, ADR 0006 6D) and starts workflows."""
 
@@ -162,6 +178,7 @@ class Settings(BaseSettings):
     providers: ProvidersSettings = Field(default_factory=ProvidersSettings)
     answering: AnsweringSettings = Field(default_factory=AnsweringSettings)
     retrieval: RetrievalSettings = Field(default_factory=RetrievalSettings)
+    cache: CacheSettings = Field(default_factory=CacheSettings)
     langfuse: LangfuseSettings = Field(default_factory=LangfuseSettings)
     dispatcher: DispatcherSettings = Field(default_factory=DispatcherSettings)
     ingest: IngestSettings = Field(default_factory=IngestSettings)
@@ -172,6 +189,12 @@ class Settings(BaseSettings):
     # Local only: index this Markdown corpus (with its manifest.json) into the fake stack at
     # startup, for example eval/corpus/sample.
     dev_corpus_dir: Path | None = None
+
+    @model_validator(mode="after")
+    def _cache_needs_hybrid_retrieval(self) -> Self:
+        if self.cache.enabled and self.retrieval.mode != "hybrid":
+            raise ValueError("cache.enabled needs retrieval.mode=hybrid")
+        return self
 
     @model_validator(mode="after")
     def _dev_corpus_needs_memory_retrieval(self) -> Self:

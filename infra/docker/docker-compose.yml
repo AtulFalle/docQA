@@ -297,6 +297,8 @@ services:
       # Qdrant vectors plus Postgres full-text search over ingested documents. /corpus is for
       # `python -m docqa_ai_api.seed /corpus`, which indexes the sample corpus the same way.
       DOCQA_RETRIEVAL__MODE: hybrid
+      # Redis caches for query embeddings and answers (Discussion #179, G4).
+      DOCQA_CACHE__ENABLED: 'true'
       # LLM traces. capture_content sends prompts and answers too; refused outside env=local.
       DOCQA_LANGFUSE__ENABLED: 'true'
       DOCQA_LANGFUSE__HOST: http://langfuse:3000
@@ -309,6 +311,8 @@ services:
       - '8001:8000' # internal AI service; exposed on the host for local debugging only
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
       qdrant:
         condition: service_started
