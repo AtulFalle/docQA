@@ -355,6 +355,15 @@ export interface operations {
                     'application/json': components['schemas']['QueryResponse'];
                 };
             };
+            /** @description The question is empty or looks like an injection */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
             /** @description No trusted principal on the request */
             401: {
                 headers: {
@@ -440,6 +449,15 @@ export interface operations {
                 };
                 content: {
                     'text/event-stream': unknown;
+                };
+            };
+            /** @description The question is empty or looks like an injection */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
                 };
             };
             /** @description No trusted principal on the request */

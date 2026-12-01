@@ -392,6 +392,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The question is empty or looks like an injection"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -487,6 +497,16 @@
               "text/event-stream": {}
             },
             "description": "Server-sent events. `delta` (AnswerDeltaEvent) carries raw model text as it is written; `done` (QueryResponse) carries the checked answer and ends the stream; `error` (ErrorResponse) ends the stream when answering fails after it started."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The question is empty or looks like an injection"
           },
           "401": {
             "content": {
