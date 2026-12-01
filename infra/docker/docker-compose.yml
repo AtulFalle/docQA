@@ -229,6 +229,12 @@ services:
       BACKEND_URL: http://backend:3000
       STORAGE_URL: http://rustfs:9000
       STORAGE_BUCKET: docqa-raw
+      # Must match the backend's AUTH_MODE: dev shows the dev user picker, oidc signs in with
+      # Keycloak (realm docqa, client docqa-web) once the backend accepts its tokens.
+      AUTH_MODE: ${AUTH_MODE:-dev}
+      OIDC_ISSUER_URL: http://localhost:8180/realms/docqa
+      OIDC_CLIENT_ID: docqa-web
+      OIDC_ORIGIN: http://localhost:8180
     ports:
       - '8088:8080' # open http://localhost:8088 (8080 is the Temporal UI)
     depends_on:

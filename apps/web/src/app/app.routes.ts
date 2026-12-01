@@ -1,4 +1,5 @@
 import { type Route } from '@angular/router';
+import { signedInGuard } from './core/auth/auth.guard';
 
 export const appRoutes: Route[] = [
     {
@@ -10,11 +11,13 @@ export const appRoutes: Route[] = [
     {
         path: 'ask',
         title: 'Ask',
+        canActivate: [signedInGuard],
         loadComponent: () => import('./features/ask/ask-page').then((m) => m.AskPage),
     },
     {
         path: 'documents',
         title: 'Documents',
+        canActivate: [signedInGuard],
         loadComponent: () =>
             import('./features/documents/documents-page').then((m) => m.DocumentsPage),
     },

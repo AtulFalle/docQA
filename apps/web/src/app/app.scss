@@ -42,6 +42,18 @@
         gap: var(--el-space-2);
     }
 
+    &__account {
+        display: flex;
+        align-items: center;
+        gap: var(--el-space-3);
+        margin-left: auto;
+    }
+
+    &__user {
+        display: inline-flex;
+        gap: var(--el-space-1);
+    }
+
     &__nav-link {
         padding: var(--el-space-1) var(--el-space-3);
         border-radius: var(--el-radius-md);
