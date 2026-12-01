@@ -156,6 +156,10 @@ module = ["temporalio.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
+module = ["snowballstemmer"]   # no type hints; sparse.py wraps stemWord and returns str
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
 module = ["yaml", "yaml.*"]   # PyYAML ships no type hints; yaml_file.py treats its output as object
 ignore_missing_imports = true
 
