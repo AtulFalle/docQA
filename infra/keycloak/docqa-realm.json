@@ -1,0 +1,235 @@
+{
+  "realm": "docqa",
+  "displayName": "docQA (local)",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "accessTokenLifespan": 300,
+  "roles": {
+    "realm": [
+      {
+        "name": "tenant-admin",
+        "description": "Sees every document in their tenant and manages its users, groups and ACLs."
+      }
+    ]
+  },
+  "groups": [
+    {
+      "name": "hr"
+    },
+    {
+      "name": "legal"
+    }
+  ],
+  "components": {
+    "org.keycloak.userprofile.UserProfileProvider": [
+      {
+        "providerId": "declarative-user-profile",
+        "subComponents": {},
+        "config": {
+          "kc.user.profile.config": [
+            "{\"attributes\":[{\"name\":\"username\",\"displayName\":\"${username}\",\"validations\":{\"length\":{\"min\":3,\"max\":255},\"username-prohibited-characters\":{},\"up-username-not-idn-homograph\":{}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"email\",\"displayName\":\"${email}\",\"validations\":{\"email\":{},\"length\":{\"max\":255}},\"required\":{\"roles\":[\"user\"]},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"firstName\",\"displayName\":\"${firstName}\",\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}},\"required\":{\"roles\":[\"user\"]},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"lastName\",\"displayName\":\"${lastName}\",\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}},\"required\":{\"roles\":[\"user\"]},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"tenant_id\",\"displayName\":\"docQA tenant id\",\"validations\":{\"length\":{\"min\":36,\"max\":36}},\"permissions\":{\"view\":[\"admin\"],\"edit\":[\"admin\"]},\"multivalued\":false}],\"groups\":[{\"name\":\"user-metadata\",\"displayHeader\":\"User metadata\",\"displayDescription\":\"Attributes, which refer to user metadata\"}]}"
+          ]
+        }
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "docqa-web",
+      "name": "docQA web app",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "redirectUris": ["http://localhost:8088/*", "http://localhost:4200/*"],
+      "webOrigins": ["http://localhost:8088", "http://localhost:4200"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:8088/*##http://localhost:4200/*"
+      },
+      "protocolMappers": [
+        {
+          "name": "tenant_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "tenant_id",
+            "claim.name": "tenant_id",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "claim.name": "groups",
+            "full.path": "false",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "docqa-api audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "docqa-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "docqa-cli",
+      "name": "docQA scripts and tests (local only: password grant)",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "implicitFlowEnabled": false,
+      "protocolMappers": [
+        {
+          "name": "tenant_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "tenant_id",
+            "claim.name": "tenant_id",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "claim.name": "groups",
+            "full.path": "false",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        },
+        {
+          "name": "docqa-api audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "docqa-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "u_hr_1",
+      "enabled": true,
+      "email": "u_hr_1@example.test",
+      "emailVerified": true,
+      "firstName": "HR",
+      "lastName": "One",
+      "attributes": {
+        "tenant_id": ["cea06d5b-b8c3-5beb-86b7-764edfaa6703"]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "docqa-local",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["default-roles-docqa"],
+      "groups": ["/hr"]
+    },
+    {
+      "username": "u_legal_1",
+      "enabled": true,
+      "email": "u_legal_1@example.test",
+      "emailVerified": true,
+      "firstName": "Legal",
+      "lastName": "One",
+      "attributes": {
+        "tenant_id": ["cea06d5b-b8c3-5beb-86b7-764edfaa6703"]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "docqa-local",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["default-roles-docqa"],
+      "groups": ["/legal"]
+    },
+    {
+      "username": "u_eng_1",
+      "enabled": true,
+      "email": "u_eng_1@example.test",
+      "emailVerified": true,
+      "firstName": "Eng",
+      "lastName": "One",
+      "attributes": {
+        "tenant_id": ["cea06d5b-b8c3-5beb-86b7-764edfaa6703"]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "docqa-local",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["default-roles-docqa"]
+    },
+    {
+      "username": "u_admin_1",
+      "enabled": true,
+      "email": "u_admin_1@example.test",
+      "emailVerified": true,
+      "firstName": "Admin",
+      "lastName": "One",
+      "attributes": {
+        "tenant_id": ["cea06d5b-b8c3-5beb-86b7-764edfaa6703"]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "docqa-local",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["default-roles-docqa", "tenant-admin"]
+    },
+    {
+      "username": "u_other_1",
+      "enabled": true,
+      "email": "u_other_1@example.test",
+      "emailVerified": true,
+      "firstName": "Other",
+      "lastName": "Tenant",
+      "attributes": {
+        "tenant_id": ["bf488d73-4cfa-52f5-a07a-1a7d8f0b237d"]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "docqa-local",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["default-roles-docqa", "tenant-admin"]
+    }
+  ]
+}
