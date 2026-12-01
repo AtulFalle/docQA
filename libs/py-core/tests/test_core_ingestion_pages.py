@@ -1,5 +1,6 @@
 """Page sources: read files a batch of pages at a time, with flat memory."""
 
+import gc
 import tracemalloc
 import uuid
 from pathlib import Path
@@ -162,6 +163,10 @@ def test_reading_a_large_pdf_in_batches_keeps_memory_flat(tmp_path: Path) -> Non
         pages = source.read(first, last)
         assert len(pages) == last - first + 1
         peaks.append(tracemalloc.get_traced_memory()[1])
+        # Free the previous batch's unreachable cycles first, so each peak measures memory the
+        # reader still holds, not when the garbage collector last ran (it varies across a suite).
+        del pages
+        gc.collect()
         tracemalloc.reset_peak()
     tracemalloc.stop()
     source.close()
