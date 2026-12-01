@@ -90,7 +90,7 @@ def run(
         GoalResult(
             "G2.2",
             "bulk ingestion throughput",
-            round(config.count / minutes, 1),
+            round(config.count / max(minutes, 1e-6), 1),
             "docs/min",
             ">=",
             MIN_DOCS_PER_MINUTE,
