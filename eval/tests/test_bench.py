@@ -64,3 +64,17 @@ def test_a_failed_large_ingest_fails_g1_1_and_has_no_throughput() -> None:
 
     assert by_goal["G1.1"].status == "fail"
     assert by_goal["G1.3"].status == "error"
+
+
+def test_transport_resets_are_reported_apart_from_application_errors() -> None:
+    from docqa_eval.bench.client import Answer
+    from docqa_eval.bench.query_latency import LoadResult
+
+    answers = [
+        Answer(200, 0.01, 0.02, True, 0.0),
+        Answer(500, 0.01, 0.02, False, 0.0),
+        Answer(200, 0.01, 0.02, False, 0.0),
+        Answer(0, None, 0.02, False, 0.0),
+    ]
+    result = LoadResult(answers, started=0.0, ended=1.0)
+    assert (result.errors, result.transport_errors) == (2, 1)

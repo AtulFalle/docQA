@@ -16,7 +16,7 @@ _TEXT = (
     "training onboarding review performance objective salary benefit pension holiday sick "
     "travel expense reimbursement procurement supplier order shipment inventory warehouse "
 )
-_WORDS = tuple(_TEXT.split())
+WORDS = tuple(_TEXT.split())
 LINES_PER_PAGE = 40
 WORDS_PER_LINE = 12
 
@@ -29,9 +29,9 @@ def page_texts(pages: int, *, seed: int, tag: str) -> Iterator[list[str]]:
         if number == 1:
             lines.append(f"Benchmark document {tag}")
         if number % 5 == 1:
-            lines.append(f"Section {number // 5 + 1}: {' '.join(rng.sample(_WORDS, 3)).title()}")
+            lines.append(f"Section {number // 5 + 1}: {' '.join(rng.sample(WORDS, 3)).title()}")
         while len(lines) < LINES_PER_PAGE:
-            words = [rng.choice(_WORDS) for _ in range(WORDS_PER_LINE)]
+            words = [rng.choice(WORDS) for _ in range(WORDS_PER_LINE)]
             lines.append(" ".join(words).capitalize() + ".")
         yield lines
 
@@ -77,3 +77,9 @@ def make_pdf(pages: int, *, seed: int = 7, tag: str = "") -> bytes:
         xref,
     )
     return bytes(out)
+
+
+def make_text(pages: int, *, seed: int, tag: str) -> bytes:
+    """A small plain-text document with ``pages`` page-sized blocks (fast to ingest in bulk)."""
+    blocks = ("\n".join(lines) for lines in page_texts(pages, seed=seed, tag=tag))
+    return "\n\n".join(blocks).encode()

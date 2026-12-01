@@ -1,0 +1,193 @@
+"""many-docs and query-latency scenarios against fakes."""
+
+from typing import Any
+
+import httpx
+import pytest
+
+from docqa_eval.bench import cli, many_docs, prometheus, query_latency
+from docqa_eval.bench.client import Answer, JobOutcome, Upload
+from docqa_eval.bench.results import GoalResult
+
+
+class FakeClient:
+    def __init__(self, status: str = "succeeded", answer: Answer | None = None) -> None:
+        self.status = status
+        self.answer = answer or Answer(200, 0.01, 0.02, True, 0.0)
+        self.uploads = 0
+
+    def upload(self, filename: str, content: bytes, *, mime: str) -> Upload:
+        self.uploads += 1
+        return Upload("d", f"j{self.uploads}")
+
+    def wait_for_job(self, job_id: str, *, timeout_s: float) -> JobOutcome:
+        return JobOutcome(self.status, None, 0.0)
+
+    def ask(self, question: str) -> Answer:
+        return self.answer
+
+    def close(self) -> None:
+        return None
+
+
+class FakeStore:
+    def __init__(self) -> None:
+        self.recorded: list[GoalResult] = []
+        self.limits: dict[str, int] = {}
+
+    def raise_tenant_limits(self, dev_user: str, limits: dict[str, int]) -> str:
+        self.limits = limits
+        return "tenant-1"
+
+    def corpus_size(self) -> dict[str, int]:
+        return {"documents": 10, "chunks": 800}
+
+    def record(self, run_id: str, result: GoalResult) -> None:
+        self.recorded.append(result)
+
+    def samples(self, *args: Any) -> None:
+        return None
+
+
+def test_questions_are_deterministic_and_percentiles_work() -> None:
+    assert query_latency.questions(3) == query_latency.questions(3)
+    assert query_latency.percentile([], 95) is None
+    assert query_latency.percentile([5.0], 95) == 5.0
+    assert query_latency.percentile([float(n) for n in range(1, 101)], 50) == pytest.approx(50.5)
+
+
+def test_many_docs_raises_limits_uploads_everything_and_records_two_goals() -> None:
+    store = FakeStore()
+
+    results = many_docs.run(
+        FakeClient,  # type: ignore[arg-type]  # structural fake
+        store,  # type: ignore[arg-type]
+        "run-1",
+        many_docs.ManyDocsConfig(count=6, pages=1, uploaders=3),
+    )
+
+    assert [r.goal for r in results] == ["G2.2", "G2.2b"]
+    assert results[1].status == "pass"
+    assert results[0].details["documents"] == 10
+    assert store.limits["max_documents"] == 1_000_000
+
+
+def test_query_latency_records_four_goals(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(query_latency.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(query_latency, "retrieval_quantile", lambda *a, **k: 20.0)
+    store = FakeStore()
+
+    results = query_latency.run(
+        FakeClient,  # type: ignore[arg-type]
+        store,  # type: ignore[arg-type]
+        "run-1",
+        query_latency.QueryConfig(sequential=3, users=2, load_seconds=0.05),
+    )
+
+    assert [(r.goal, r.status) for r in results] == [
+        ("G3.1a", "pass"),
+        ("G3.1b", "pass"),
+        ("G3.2a", "pass"),
+        ("G3.2b", "pass"),
+    ]
+    assert results[3].details["transport_errors"] == 0
+
+
+def test_retrieval_quantile_reads_prometheus_through_grafana(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    replies = iter(
+        [
+            httpx.Response(200, json={"data": {"result": [{"value": [0, "0.0125"]}]}}),
+            httpx.Response(200, json={"data": {"result": []}}),
+            httpx.Response(200, json={"data": {"result": [{"value": [0, "NaN"]}]}}),
+            httpx.Response(502),
+        ]
+    )
+    monkeypatch.setattr(prometheus.httpx, "get", lambda *a, **k: next(replies))
+
+    assert prometheus.retrieval_quantile("http://g", 0.95, window_s=5, at=1.0) == 12.5
+    for _ in range(3):
+        assert prometheus.retrieval_quantile("http://g", 0.95, window_s=5, at=1.0) is None
+
+
+@pytest.mark.parametrize(
+    ("argv", "scenario"),
+    [
+        (["many-docs", "--count", "2"], "many_docs"),
+        (["query-latency", "--users", "2"], "query_latency"),
+    ],
+)
+def test_cli_dispatches_each_scenario(
+    monkeypatch: pytest.MonkeyPatch, argv: list[str], scenario: str
+) -> None:
+    ran: list[str] = []
+
+    class Store:
+        @classmethod
+        def connect(cls, dsn: str) -> "Store":
+            return cls()
+
+        def start_run(self, *a: Any, **k: Any) -> str:
+            return "run-1"
+
+        def finish_run(self, run_id: str) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+    def fake_run(*_: Any) -> list[GoalResult]:
+        ran.append(scenario)
+        return [GoalResult("G", "m", 1, "u", "==", 1)]
+
+    monkeypatch.setattr(cli, "ResultsStore", Store)
+    monkeypatch.setattr(cli, "_cli", lambda argv: None)
+    monkeypatch.setattr(getattr(cli, scenario), "run", fake_run)
+
+    assert cli.main(["--label", "t", *argv]) == 0
+    assert ran == [scenario]
+
+
+def test_ask_times_the_stream_and_reports_transport_errors() -> None:
+    from docqa_eval.bench.client import BackendClient
+
+    def sse(request: httpx.Request) -> httpx.Response:
+        assert request.method == "QUERY"
+        return httpx.Response(200, text="event: query\ndata: {}\n\nevent: done\ndata: {}\n\n")
+
+    answer = BackendClient("http://api", transport=httpx.MockTransport(sse)).ask("q")
+    assert (answer.status, answer.done) == (200, True)
+    assert answer.first_event_s is not None
+
+    def reset(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadError("reset", request=request)
+
+    failed = BackendClient("http://api", transport=httpx.MockTransport(reset)).ask("q")
+    assert (failed.status, failed.done) == (0, False)
+
+
+class FakeConn:
+    def __init__(self, row: tuple[Any, ...] | None) -> None:
+        self.row = row
+        self.sql: list[str] = []
+
+    def execute(self, sql: str, params: tuple[Any, ...] = ()) -> "FakeConn":
+        self.sql.append(sql)
+        return self
+
+    def fetchone(self) -> tuple[Any, ...] | None:
+        return self.row
+
+
+def test_results_store_reads_corpus_size_and_raises_tenant_limits() -> None:
+    from docqa_eval.bench.results import ResultsStore
+
+    assert ResultsStore(FakeConn((3, 90))).corpus_size() == {"documents": 3, "chunks": 90}  # type: ignore[arg-type]
+
+    conn = FakeConn(("tenant-1",))
+    assert ResultsStore(conn).raise_tenant_limits("u", {"max_documents": 5}) == "tenant-1"  # type: ignore[arg-type]
+    assert "ON CONFLICT (tenant_id) DO UPDATE SET max_documents" in conn.sql[-1]
+
+    with pytest.raises(RuntimeError, match="seed"):
+        ResultsStore(FakeConn(None)).raise_tenant_limits("u", {"max_documents": 5})  # type: ignore[arg-type]

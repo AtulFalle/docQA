@@ -102,6 +102,35 @@ class ResultsStore:
                     rows,
                 )
 
+    def corpus_size(self) -> dict[str, int]:
+        """Documents and chunks currently indexed, across tenants (the bench role bypasses RLS)."""
+        row = self._conn.execute(
+            "SELECT (SELECT count(*) FROM documents WHERE deleted_at IS NULL),"
+            " (SELECT count(*) FROM chunks)"
+        ).fetchone()
+        documents, chunks = row if row is not None else (0, 0)
+        return {"documents": int(documents), "chunks": int(chunks)}
+
+    def raise_tenant_limits(self, dev_user: str, limits: dict[str, int]) -> str:
+        """Bench setup: raise ``tenant_settings`` limits for the dev user's tenant; return its id.
+
+        The product defaults (10,000 documents, 5 parallel uploads per user, 1,000 queued jobs)
+        are per-tenant settings; a scale benchmark raises them for its own tenant only.
+        """
+        row = self._conn.execute(
+            "SELECT tenant_id FROM users WHERE external_subject = %s LIMIT 1", (dev_user,)
+        ).fetchone()
+        if row is None:
+            raise RuntimeError(f"no user {dev_user!r}: run the seed first")
+        columns = ", ".join(limits)
+        updates = ", ".join(f"{c} = EXCLUDED.{c}" for c in limits)
+        self._conn.execute(
+            f"INSERT INTO tenant_settings (tenant_id, {columns}) VALUES (%s{', %s' * len(limits)})"  # noqa: S608 - fixed column names
+            f" ON CONFLICT (tenant_id) DO UPDATE SET {updates}",
+            (row[0], *limits.values()),
+        )
+        return str(row[0])
+
     def finish_run(self, run_id: str) -> None:
         """Mark the run finished."""
         self._conn.execute("UPDATE bench.runs SET finished_at = now() WHERE id = %s", (run_id,))

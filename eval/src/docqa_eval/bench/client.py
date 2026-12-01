@@ -6,13 +6,30 @@ with a bearer token (``AUTH_MODE=oidc``).
 
 import hashlib
 import time
+import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 import httpx
 
 DEV_USER_HEADER = "X-Docqa-Dev-User"
 JOB_DONE = frozenset({"succeeded", "failed", "cancelled"})
+# Docker Desktop's port forwarding occasionally resets a connection under parallel load.
+RETRIES = 4
+
+
+def _retrying(call: Callable[[], httpx.Response]) -> httpx.Response:
+    """Run an idempotent request, retrying network errors (not HTTP errors) with backoff."""
+    for attempt in range(RETRIES):
+        try:
+            return call()
+        except httpx.TransportError:
+            if attempt == RETRIES - 1:
+                raise
+            time.sleep(0.5 * 2**attempt)
+    raise AssertionError("unreachable")  # pragma: no cover
 
 
 class BenchError(RuntimeError):
@@ -25,6 +42,17 @@ class Upload:
 
     document_id: str
     job_id: str
+
+
+@dataclass(frozen=True)
+class Answer:
+    """One question as the bench saw it: HTTP status, and seconds to first event and to the end."""
+
+    status: int
+    first_event_s: float | None
+    total_s: float
+    done: bool
+    started_at: float
 
 
 @dataclass(frozen=True)
@@ -83,7 +111,9 @@ class BackendClient:
         size = int(plan["partSizeBytes"])
         for part in plan["partUrls"]:
             start = (int(part["partNumber"]) - 1) * size
-            response = self._storage.put(part["url"], content=content[start : start + size])
+            chunk = content[start : start + size]
+            url = part["url"]
+            response = _retrying(partial(self._storage.put, url, content=chunk))
             if response.status_code != 200:  # noqa: PLR2004 - HTTP OK
                 raise BenchError(f"part {part['partNumber']} of {filename}: {response.status_code}")
         done = self._json(
@@ -98,11 +128,31 @@ class BackendClient:
         """Poll the job until it ends; raise if it does not end within ``timeout_s``."""
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
-            job = self._json(self._api.get(f"/jobs/{job_id}"), 200)
+            job = self._json(_retrying(lambda: self._api.get(f"/jobs/{job_id}")), 200)
             if job.get("status") in JOB_DONE:
                 return JobOutcome(job["status"], job.get("errorCode"), time.monotonic())
             time.sleep(poll_s)
         raise BenchError(f"job {job_id} did not finish within {timeout_s:.0f} s")
+
+    def ask(self, question: str) -> Answer:
+        """Ask through the streamed ``QUERY /queries``, as the web app does, and time it."""
+        started_at = time.time()
+        started = time.perf_counter()
+        first: float | None = None
+        done = False
+        headers = {"Accept": "text/event-stream", "Idempotency-Key": f"bench-{uuid.uuid4().hex}"}
+        try:
+            with self._api.stream(
+                "QUERY", "/queries", json={"question": question}, headers=headers
+            ) as response:
+                for line in response.iter_lines():
+                    if line.startswith("event:"):
+                        first = first if first is not None else time.perf_counter() - started
+                        done = done or line == "event: done"
+                status = response.status_code
+        except httpx.HTTPError:
+            status = 0
+        return Answer(status, first, time.perf_counter() - started, done, started_at)
 
     @staticmethod
     def _json(response: httpx.Response, expected: int) -> dict[str, Any]:

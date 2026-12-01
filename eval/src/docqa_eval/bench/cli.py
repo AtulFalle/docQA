@@ -15,7 +15,7 @@ import sys
 from collections.abc import Sequence
 from typing import Any
 
-from docqa_eval.bench import large_docs
+from docqa_eval.bench import large_docs, many_docs, query_latency
 from docqa_eval.bench.client import BackendClient, BenchError
 from docqa_eval.bench.results import GoalResult, ResultsStore
 
@@ -39,6 +39,16 @@ def _parser() -> argparse.ArgumentParser:
     large.add_argument("--large-pages", type=int, default=5000)
     large.add_argument("--worker-container", default="docqa-worker-1")
     large.add_argument("--timeout", type=float, default=3600, help="seconds per document")
+    many = sub.add_parser("many-docs", help="G2: bulk-ingest many small documents")
+    many.add_argument("--count", type=int, default=1000)
+    many.add_argument("--pages", type=int, default=5, help="pages per document")
+    many.add_argument("--uploaders", type=int, default=8)
+    many.add_argument("--timeout", type=float, default=3600, help="seconds per job")
+    query = sub.add_parser("query-latency", help="G3: retrieval latency alone and under load")
+    query.add_argument("--sequential", type=int, default=200)
+    query.add_argument("--users", type=int, default=50)
+    query.add_argument("--seconds", type=float, default=60)
+    query.add_argument("--grafana", default="http://localhost:3002")
     return parser
 
 
@@ -72,20 +82,30 @@ def report(results: list[GoalResult]) -> str:
     return "\n".join(lines)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """Run one scenario; exit 0 when every goal passed, 1 when any failed, 2 on errors."""
-    args = _parser().parse_args(argv)
-    store = ResultsStore.connect(args.dsn)
-    client = BackendClient(args.backend, dev_user=args.dev_user, token=args.token)
-    commit = _cli(["git", "rev-parse", "--short", "HEAD"])
-    config = {
-        "scenario": args.scenario,
-        "models": args.models,
-        **{k: v for k, v in vars(args).items() if k.endswith(("_pages", "_container"))},
-    }
-    run_id = store.start_run(args.label, git_commit=commit, machine=machine(), config=config)
+def _scenario(args: argparse.Namespace, store: ResultsStore, run_id: str) -> list[GoalResult]:
+    def new_client() -> BackendClient:
+        return BackendClient(args.backend, dev_user=args.dev_user, token=args.token)
+
+    if args.scenario == "many-docs":
+        config = many_docs.ManyDocsConfig(
+            count=args.count,
+            pages=args.pages,
+            uploaders=args.uploaders,
+            timeout_s=args.timeout,
+            dev_user=args.dev_user,
+        )
+        return many_docs.run(new_client, store, run_id, config)
+    if args.scenario == "query-latency":
+        query = query_latency.QueryConfig(
+            sequential=args.sequential,
+            users=args.users,
+            load_seconds=args.seconds,
+            grafana=args.grafana,
+        )
+        return query_latency.run(new_client, store, run_id, query)
+    client = new_client()
     try:
-        results = large_docs.run(
+        return large_docs.run(
             client,
             store,
             run_id,
@@ -96,12 +116,24 @@ def main(argv: Sequence[str] | None = None) -> int:
                 timeout_s=args.timeout,
             ),
         )
+    finally:
+        client.close()
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run one scenario; exit 0 when every goal passed, 1 when any failed, 2 on errors."""
+    args = _parser().parse_args(argv)
+    store = ResultsStore.connect(args.dsn)
+    commit = _cli(["git", "rev-parse", "--short", "HEAD"])
+    settings = {k: v for k, v in vars(args).items() if k not in {"dsn", "token", "label"}}
+    run_id = store.start_run(args.label, git_commit=commit, machine=machine(), config=settings)
+    try:
+        results = _scenario(args, store, run_id)
     except BenchError as exc:
         sys.stderr.write(f"bench failed: {exc}\n")
         return 2
     finally:
         store.finish_run(run_id)
-        client.close()
         store.close()
     sys.stdout.write(report(results) + f"\nrun {run_id}\n")
     return 0 if all(r.status == "pass" for r in results) else 1

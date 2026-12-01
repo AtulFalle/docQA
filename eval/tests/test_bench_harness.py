@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from docqa_eval.bench import cli, large_docs
+from docqa_eval.bench import client as client_module
 from docqa_eval.bench import sampler as sampler_module
 from docqa_eval.bench.client import BackendClient, BenchError, JobOutcome, Upload
 from docqa_eval.bench.large_docs import LargeDocsConfig
@@ -80,6 +81,28 @@ def test_wait_for_job_polls_until_it_ends_or_times_out() -> None:
     client = BackendClient("http://api", transport=transport)
     with pytest.raises(BenchError, match="did not finish"):
         client.wait_for_job("j-1", timeout_s=0.05, poll_s=0.01)
+
+
+def test_idempotent_calls_survive_a_reset_connection(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(client_module.time, "sleep", lambda _s: None)
+    calls = {"n": 0}
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise httpx.ReadError("connection reset", request=request)
+        return httpx.Response(200, json={"id": "j-1", "status": "succeeded"})
+
+    client = BackendClient("http://api", transport=httpx.MockTransport(flaky))
+    assert client.wait_for_job("j-1", timeout_s=5, poll_s=0).status == "succeeded"
+    assert calls["n"] == 3
+
+    def always_reset(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadError("connection reset", request=request)
+
+    broken = BackendClient("http://api", transport=httpx.MockTransport(always_reset))
+    with pytest.raises(httpx.ReadError):
+        broken.wait_for_job("j-1", timeout_s=5, poll_s=0)
 
 
 # --- MemorySampler with a fake docker CLI ------------------------------------------------------
