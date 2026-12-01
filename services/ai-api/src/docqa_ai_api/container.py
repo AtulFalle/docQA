@@ -10,10 +10,12 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 from qdrant_client import AsyncQdrantClient
+from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from docqa_ai_api.observability import AnswerMetrics, AnswerObserver, build_sink
-from docqa_ai_api.services.answering import Answerer
+from docqa_ai_api.services.answering import PROMPT_VERSION, Answerer
+from docqa_ai_api.services.cache import AnswerCache, CachedEmbedder, lookups_counter
 from docqa_ai_api.services.chunk_store import ChunkStore
 from docqa_ai_api.services.indexing import Indexer
 from docqa_ai_api.services.retrieval import (
@@ -89,19 +91,11 @@ def build_container(settings: Settings, engine: AsyncEngine | None = None) -> Co
     chunker = _create(chunkers, chosen.chunker)
     closers: list[Callable[[], Awaitable[None]]] = []
     search: CandidateSearch = VectorSearch(embedder=embedder, vector_store=vector_store)
+    answer_cache: AnswerCache | None = None
     if settings.retrieval.mode == "hybrid":
         if engine is None:
             raise ConfigError("retrieval.mode=hybrid needs the database engine")
-        qdrant = AsyncQdrantClient(url=settings.qdrant_url, timeout=10)
-        closers.append(qdrant.close)
-        sessions = make_sessionmaker(engine)
-        search = HybridSearch(
-            embedder=embedder,
-            chunks=ChunkStore(engine),
-            lookup_index=lambda: active_index(sessions),
-            open_index=lambda collection: QdrantIndex(qdrant, collection),
-            metrics=SearchMetrics.create(),
-        )
+        search, answer_cache = _hybrid(settings, engine, embedder, closers)
     retriever = Retriever(search=search, reranker=reranker)
     return Container(
         llm=llm,
@@ -114,7 +108,9 @@ def build_container(settings: Settings, engine: AsyncEngine | None = None) -> Co
         indexer=Indexer(
             parser=parser, chunker=chunker, embedder=embedder, vector_store=vector_store
         ),
-        answerer=Answerer(retriever=retriever, llm=llm, settings=settings.answering),
+        answerer=Answerer(
+            retriever=retriever, llm=llm, settings=settings.answering, cache=answer_cache
+        ),
         observer=AnswerObserver(
             sink=build_sink(settings.langfuse),
             metrics=AnswerMetrics.create(),
@@ -123,6 +119,42 @@ def build_container(settings: Settings, engine: AsyncEngine | None = None) -> Co
         ),
         closers=tuple(closers),
     )
+
+
+def _hybrid(
+    settings: Settings,
+    engine: AsyncEngine,
+    embedder: Embedder,
+    closers: list[Callable[[], Awaitable[None]]],
+) -> tuple[CandidateSearch, AnswerCache | None]:
+    """Qdrant + Postgres search, with the Redis caches when ``cache.enabled``."""
+    qdrant = AsyncQdrantClient(url=settings.qdrant_url, timeout=10)
+    closers.append(qdrant.close)
+    sessions = make_sessionmaker(engine)
+    chunks = ChunkStore(engine)
+    answer_cache: AnswerCache | None = None
+    if settings.cache.enabled:
+        redis = Redis.from_url(settings.redis_url)
+        closers.append(redis.aclose)
+        lookups = lookups_counter()
+        embedder = CachedEmbedder(
+            embedder, redis, ttl_s=settings.cache.embedding_ttl_s, lookups=lookups
+        )
+        answer_cache = AnswerCache(
+            redis,
+            revision=chunks.content_revision,
+            model=f"{settings.providers.llm.model_dump_json()}/{PROMPT_VERSION}",
+            ttl_s=settings.cache.answer_ttl_s,
+            lookups=lookups,
+        )
+    search = HybridSearch(
+        embedder=embedder,
+        chunks=chunks,
+        lookup_index=lambda: active_index(sessions),
+        open_index=lambda collection: QdrantIndex(qdrant, collection),
+        metrics=SearchMetrics.create(),
+    )
+    return search, answer_cache
 
 
 def _create[T](registry: Registry[T], chosen: ProviderSettings) -> T:

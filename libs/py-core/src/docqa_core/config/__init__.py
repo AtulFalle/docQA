@@ -3,6 +3,7 @@
 from docqa_core.config.settings import (
     CONFIG_FILE_ENV,
     AnsweringSettings,
+    CacheSettings,
     DispatcherSettings,
     IngestSettings,
     LangfuseSettings,
@@ -19,6 +20,7 @@ from docqa_core.config.yaml_file import interpolate, load_yaml_config
 __all__ = [
     "CONFIG_FILE_ENV",
     "AnsweringSettings",
+    "CacheSettings",
     "DispatcherSettings",
     "IngestSettings",
     "LangfuseSettings",

@@ -254,6 +254,7 @@ model Document {
 
   @@unique([tenantId, id], map: "uq_documents_tenant_id_id")
   @@index([tenantId, createdAt], map: "ix_documents_tenant_id_created_at")
+  @@index([tenantId, updatedAt], map: "ix_documents_tenant_id_updated_at")
   @@index([purgeAfter], map: "ix_documents_purge_after")
   @@map("documents")
 }

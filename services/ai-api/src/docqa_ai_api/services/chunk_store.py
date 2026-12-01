@@ -21,6 +21,8 @@ from docqa_core.domain.access import Principal
 from docqa_core.domain.documents import Chunk
 
 # :admin, :u and :groups come from the principal.
+# Index-only with ix_documents_tenant_id_updated_at.
+_REVISION = text("SELECT max(updated_at) FROM documents WHERE tenant_id = :t")
 _LOAD = text(
     "SELECT c.id, c.tenant_id, c.document_id, c.document_version_id, c.ordinal, c.text,"
     " c.page_start, c.page_end, c.section_path"
@@ -42,6 +44,15 @@ class ChunkStore:
     """Reads chunks through the ai-api database role, inside the principal's tenant."""
 
     engine: AsyncEngine
+
+    async def content_revision(self, principal: Principal) -> str:
+        """The tenant's latest ``documents.updated_at``, which caches key on.
+
+        It moves on every upload, delete and access change: a trigger sets it on each update.
+        """
+        async with self._session(principal) as session:
+            latest = await session.scalar(_REVISION, {"t": principal.tenant_id})
+            return str(latest)
 
     async def load(self, ids: Sequence[UUID], *, principal: Principal) -> dict[UUID, Chunk]:
         """Return the visible chunks among ``ids``, by id. Hidden or missing ids are left out."""

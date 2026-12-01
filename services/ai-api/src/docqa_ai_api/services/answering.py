@@ -21,6 +21,7 @@ from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
+from docqa_ai_api.services.cache import AnswerCache
 from docqa_ai_api.services.retrieval import Retriever
 from docqa_core.config import AnsweringSettings
 from docqa_core.domain.access import Principal
@@ -125,22 +126,30 @@ class Answerer:
     retriever: Retriever
     llm: LLMProvider
     settings: AnsweringSettings
+    cache: AnswerCache | None = None
 
     async def answer(
         self, question: str, *, principal: Principal, trace: AnswerTrace = NO_TRACE
     ) -> Answer:
         """Answer ``question`` for ``principal`` from the documents they may read."""
         question = screened(question)
+        key = await self.cache.key_for(principal, question) if self.cache else None
+        if key and self.cache and (cached := await self.cache.get(key)):
+            return cached
         sources = await self._sources(question, principal, trace)
         if not sources:
-            return _abstain()
-        request = self._request(question, sources)
-        started = time.perf_counter()
-        response = await self.llm.generate(request)
-        trace.generated(
-            request, response, started=started, first_token=None, ended=time.perf_counter()
-        )
-        return _finish(response, sources)
+            answer = _abstain()
+        else:
+            request = self._request(question, sources)
+            started = time.perf_counter()
+            response = await self.llm.generate(request)
+            trace.generated(
+                request, response, started=started, first_token=None, ended=time.perf_counter()
+            )
+            answer = _finish(response, sources)
+        if key and self.cache:
+            await self.cache.put(key, answer)
+        return answer
 
     async def stream(
         self, question: str, *, principal: Principal, trace: AnswerTrace = NO_TRACE
@@ -151,6 +160,19 @@ class Answerer:
         renumbered citations, so clients replace the streamed text with it at the end.
         """
         question = screened(question)
+        key = await self.cache.key_for(principal, question) if self.cache else None
+        if key and self.cache and (cached := await self.cache.get(key)):
+            yield AnswerDelta(cached.text)
+            yield AnswerFinished(cached)
+            return
+        async for event in self._generate(question, principal, trace):
+            if isinstance(event, AnswerFinished) and key and self.cache:
+                await self.cache.put(key, event.answer)
+            yield event
+
+    async def _generate(
+        self, question: str, principal: Principal, trace: AnswerTrace
+    ) -> AsyncIterator[AnswerDelta | AnswerFinished]:
         sources = await self._sources(question, principal, trace)
         if not sources:
             yield AnswerFinished(_abstain())
