@@ -5,6 +5,7 @@ import { ElButton } from '@docqa/ui/button/button';
 import { ElChip } from '@docqa/ui/chip/chip';
 import { ElStack } from '@docqa/ui/stack/stack';
 import { ElTable, ElTableCell, ElTableColumn } from '@docqa/ui/table/table';
+import { DocumentAccessStore } from '../data/document-access-store';
 import { DocumentList } from '../data/document-list';
 import { type DocumentRow, DocumentRowPipe, toDocumentRow } from './document-row';
 
@@ -27,6 +28,7 @@ import { type DocumentRow, DocumentRowPipe, toDocumentRow } from './document-row
 })
 export class DocumentTable {
     protected readonly list = inject(DocumentList);
+    private readonly access = inject(DocumentAccessStore);
     protected readonly rows = computed((): DocumentRow[] => this.list.items().map(toDocumentRow));
     protected readonly loading = computed((): boolean => this.list.view().kind === 'loading');
     protected readonly error = computed((): string | null => {
@@ -36,6 +38,10 @@ export class DocumentTable {
     protected readonly empty = computed(
         (): boolean => this.list.view().kind === 'loaded' && this.rows().length === 0,
     );
+
+    protected manageAccess(row: DocumentRow): void {
+        void this.access.open({ id: row.id, title: row.title });
+    }
 
     protected refresh(): void {
         void this.list.refresh();

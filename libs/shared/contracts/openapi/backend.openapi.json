@@ -447,6 +447,212 @@
         "tags": ["documents"]
       }
     },
+    "/api/v1/documents/{documentId}/access": {
+      "get": {
+        "operationId": "DocumentAccessController_get_v1",
+        "parameters": [
+          {
+            "name": "documentId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentAccess"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "You can read it but not manage it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such document you can read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Grants on a document (its managers only)",
+        "tags": ["documents"]
+      },
+      "put": {
+        "operationId": "DocumentAccessController_grant_v1",
+        "parameters": [
+          {
+            "name": "documentId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantDocumentAccessRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentAccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "principalId missing or not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "You can read it but not manage it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such document, user or group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It would leave no admin grant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Grant a permission, replacing the principal's earlier grant",
+        "tags": ["documents"]
+      }
+    },
+    "/api/v1/documents/{documentId}/access/{entryId}": {
+      "delete": {
+        "operationId": "DocumentAccessController_revoke_v1",
+        "parameters": [
+          {
+            "name": "documentId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "entryId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": "You can read it but not manage it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such document or grant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It would leave no admin grant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Remove a grant",
+        "tags": ["documents"]
+      }
+    },
+    "/api/v1/access/principals": {
+      "get": {
+        "operationId": "DocumentAccessController_principals_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessPrincipals"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Active users and groups of your tenant, to grant access to",
+        "tags": ["documents"]
+      }
+    },
     "/api/v1/queries": {
       "query": {
         "tags": ["queries"],
@@ -562,6 +768,40 @@
   "servers": [],
   "components": {
     "schemas": {
+      "AccessPrincipalOption": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "name"],
+        "additionalProperties": false,
+        "description": "A user or group that access can be granted to."
+      },
+      "AccessPrincipals": {
+        "type": "object",
+        "properties": {
+          "users": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccessPrincipalOption"
+            }
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccessPrincipalOption"
+            }
+          }
+        },
+        "required": ["users", "groups"],
+        "additionalProperties": false,
+        "description": "`GET /api/v1/access/principals`: the active users and the groups of your tenant, by name."
+      },
       "AnswerCitation": {
         "type": "object",
         "properties": {
@@ -726,6 +966,48 @@
         "additionalProperties": false,
         "description": "A seeded user the web app can act as when the backend runs with AUTH_MODE=dev (local only). Sent back as the `X-Docqa-Dev-User` header."
       },
+      "DocumentAccess": {
+        "type": "object",
+        "properties": {
+          "documentId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentAccessEntry"
+            }
+          }
+        },
+        "required": ["documentId", "entries"],
+        "additionalProperties": false,
+        "description": "`GET /api/v1/documents/{id}/access`: every grant on a document. Only the document's managers (tenant admins and holders of an `admin` grant) may read or change it."
+      },
+      "DocumentAccessEntry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "principalType": {
+            "$ref": "#/components/schemas/PrincipalType"
+          },
+          "principalId": {
+            "$ref": "#/components/schemas/Id",
+            "description": "The user or group id; absent for the tenant-wide grant."
+          },
+          "principalName": {
+            "type": "string",
+            "description": "The user's or group's name, or \"Everyone in the tenant\"."
+          },
+          "permission": {
+            "$ref": "#/components/schemas/Permission"
+          }
+        },
+        "required": ["id", "principalType", "principalName", "permission"],
+        "additionalProperties": false,
+        "description": "One grant on a document: who it is for and what it allows."
+      },
       "DocumentPage": {
         "type": "object",
         "properties": {
@@ -775,6 +1057,10 @@
           "job": {
             "$ref": "#/components/schemas/JobProgress",
             "description": "The newest version's ingest job, while it exists."
+          },
+          "canManageAccess": {
+            "type": "boolean",
+            "description": "True when you may change who can access it (tenant admin, or an `admin` grant)."
           }
         },
         "required": ["id", "title", "status", "sizeBytes", "createdAt"],
@@ -801,6 +1087,23 @@
         "required": ["answerId", "rating"],
         "additionalProperties": false,
         "description": "The stored rating."
+      },
+      "GrantDocumentAccessRequest": {
+        "type": "object",
+        "properties": {
+          "principalType": {
+            "$ref": "#/components/schemas/PrincipalType"
+          },
+          "principalId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "permission": {
+            "$ref": "#/components/schemas/Permission"
+          }
+        },
+        "required": ["principalType", "permission"],
+        "additionalProperties": false,
+        "description": "`PUT /api/v1/documents/{id}/access`: grant a permission, replacing the principal's earlier grant on this document. `principalId` is required for users and groups, absent for the tenant. A document always keeps at least one `admin` grant."
       },
       "HealthStatus": {
         "type": "string",
@@ -874,6 +1177,14 @@
         "required": ["status"],
         "additionalProperties": false,
         "description": "GET /api/v1/health — liveness."
+      },
+      "Permission": {
+        "type": "string",
+        "enum": ["read", "write", "admin"]
+      },
+      "PrincipalType": {
+        "type": "string",
+        "enum": ["user", "group", "tenant"]
       },
       "QueryAnswer": {
         "type": "object",

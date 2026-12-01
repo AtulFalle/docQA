@@ -3,8 +3,10 @@ import { RouterLink } from '@angular/router';
 import { ElAlert } from '@docqa/ui/alert/alert';
 import { ElStack } from '@docqa/ui/stack/stack';
 import { DevSession } from '../../core/auth/dev-session';
+import { AccessPanel } from './components/access-panel';
 import { DocumentTable } from './components/document-table';
 import { UploadPanel } from './components/upload-panel';
+import { DocumentAccessStore } from './data/document-access-store';
 import { DocumentList } from './data/document-list';
 import { UploadQueue } from './data/upload-queue';
 
@@ -15,8 +17,8 @@ import { UploadQueue } from './data/upload-queue';
 @Component({
     selector: 'dq-documents-page',
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [DocumentTable, ElAlert, ElStack, RouterLink, UploadPanel],
-    providers: [DocumentList, UploadQueue],
+    imports: [AccessPanel, DocumentTable, ElAlert, ElStack, RouterLink, UploadPanel],
+    providers: [DocumentAccessStore, DocumentList, UploadQueue],
     templateUrl: './documents-page.html',
     styleUrl: './documents-page.scss',
 })

@@ -36,6 +36,22 @@
                 }
             </ng-template>
         </el-table-column>
+        <el-table-column name="access" label="Access">
+            <ng-template elTableCell let-row>
+                @if (row | documentRow; as r) {
+                    @if (r.canManage) {
+                        <el-button
+                            variant="secondary"
+                            size="sm"
+                            iconStart="user-lock"
+                            [ariaLabel]="'Manage access to ' + r.title"
+                            (click)="manageAccess(r)"
+                            >Access</el-button
+                        >
+                    }
+                }
+            </ng-template>
+        </el-table-column>
         <p elTableEmpty class="el-text-muted">No documents yet. Upload one above.</p>
     </el-table>
 

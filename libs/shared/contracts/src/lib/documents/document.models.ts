@@ -52,6 +52,8 @@ export interface DocumentSummary {
     createdAt: IsoDateTime;
     /** The newest version's ingest job, while it exists. */
     job?: JobProgress;
+    /** True when you may change who can access it (tenant admin, or an `admin` grant). */
+    canManageAccess?: boolean;
 }
 
 /** `GET /api/v1/documents` query. */

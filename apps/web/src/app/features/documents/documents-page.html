@@ -4,6 +4,7 @@
     @if (hasUser()) {
         <dq-upload-panel />
         <dq-document-table />
+        <dq-access-panel />
     } @else {
         <el-alert color="info">
             Choose a local development user on the <a routerLink="/ask">Ask page</a> first; uploads

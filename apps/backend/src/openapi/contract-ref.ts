@@ -1,13 +1,16 @@
 /** Name of a model exported by @docqa/contracts. */
 export type ContractName =
+    | 'AccessPrincipals'
     | 'AnswerDeltaEvent'
     | 'ApiErrorResponse'
     | 'AskQuestionRequest'
     | 'CompleteUploadRequest'
     | 'CompleteUploadResponse'
     | 'DevUser'
+    | 'DocumentAccess'
     | 'DocumentPage'
     | 'FeedbackResponse'
+    | 'GrantDocumentAccessRequest'
     | 'InfoResponse'
     | 'JobProgress'
     | 'LivenessResponse'
