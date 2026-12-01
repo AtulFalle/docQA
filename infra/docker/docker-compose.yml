@@ -54,6 +54,37 @@ services:
       timeout: 3s
       retries: 10
 
+  # Identity provider (OIDC, M1c). Imports infra/keycloak/docqa-realm.json on start: realm
+  # docqa, clients docqa-web (browser, PKCE) and docqa-cli (password grant for local scripts),
+  # users u_hr_1, u_legal_1, u_eng_1, u_admin_1 and u_other_1 (another tenant), all with the
+  # password docqa-local. Admin console: http://localhost:8180 (admin / admin). Local only.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.6.0
+    command: ['start-dev', '--import-realm']
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      # Tokens carry the browser-facing issuer; the backend fetches keys over the compose
+      # network (keycloak:8080), which the dynamic backchannel allows.
+      KC_HOSTNAME: http://localhost:8180
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: 'true'
+      KC_HEALTH_ENABLED: 'true'
+    volumes:
+      - ../keycloak:/opt/keycloak/data/import:ro
+    ports:
+      - '8180:8080'
+    healthcheck:
+      # The image has no curl: ask the management port for readiness over bash's /dev/tcp.
+      test:
+        [
+          'CMD-SHELL',
+          "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q UP <&3",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
   # S3-compatible object storage (Apache-2.0). Console: http://localhost:9001/rustfs/console/
   rustfs:
     image: rustfs/rustfs:1.0.6
@@ -195,9 +226,11 @@ services:
       OTEL_ENABLED: 'true'
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-lgtm:4317
       OTEL_METRIC_EXPORT_INTERVAL: '10000'
-      # Local only (refused unless APP_ENV=local): act as a seeded user named by the
-      # X-Docqa-Dev-User header. Run `make seed` for the users.
-      AUTH_MODE: dev
+      # dev (local only): act as a seeded user named by the X-Docqa-Dev-User header; run
+      # `make seed` for the users. oidc: Keycloak access tokens (AUTH_MODE=oidc make up-app).
+      AUTH_MODE: ${AUTH_MODE:-dev}
+      OIDC_ISSUER_URL: http://localhost:8180/realms/docqa
+      OIDC_JWKS_URL: http://keycloak:8080/realms/docqa/protocol/openid-connect/certs
       # Feedback becomes a score on the answer's Langfuse trace.
       LANGFUSE_HOST: http://langfuse:3000
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-docqa-local}
@@ -218,6 +251,8 @@ services:
         condition: service_completed_successfully
       ai-api:
         condition: service_started
+      keycloak:
+        condition: service_healthy
 
   web:
     profiles: ['app']

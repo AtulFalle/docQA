@@ -4,6 +4,15 @@ const baseSchema = z.object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     DATABASE_URL: z.url(),
+    /**
+     * The role every tenant transaction runs as (`SET LOCAL ROLE`). It has no BYPASSRLS, so row
+     * level security applies even when DATABASE_URL logs in as the owner or a superuser, as it
+     * does locally. The login role must be a member of it (true for superusers and for itself).
+     */
+    DATABASE_RLS_ROLE: z
+        .string()
+        .regex(/^[a-z_][a-z0-9_]{0,62}$/)
+        .default('docqa_backend'),
     AI_SERVICE_URL: z.url().default('http://localhost:8001'),
     LOG_LEVEL: z
         .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
@@ -15,11 +24,22 @@ const baseSchema = z.object({
     OTEL_ENABLED: z.stringbool().default(false),
     OTEL_EXPORTER_OTLP_ENDPOINT: z.url().optional(),
     /**
-     * How users are identified. `dev` trusts the X-Docqa-Dev-User header naming a seeded user
-     * and is refused unless APP_ENV=local. `oidc` (Keycloak, M8) is the default and, until it
-     * exists, rejects every request: fail closed.
+     * How users are identified. `oidc` (the default) checks a Keycloak access token in the
+     * Authorization header. `dev` trusts the X-Docqa-Dev-User header naming a seeded user and is
+     * refused unless APP_ENV=local.
      */
     AUTH_MODE: z.enum(['dev', 'oidc']).default('oidc'),
+    /** The `iss` every access token must carry: the realm URL as the browser sees it. */
+    OIDC_ISSUER_URL: z.url().default('http://localhost:8180/realms/docqa'),
+    /**
+     * Where the backend fetches the realm's signing keys. Defaults to the issuer's certs URL;
+     * set it when the backend reaches Keycloak by another host (compose: http://keycloak:8080).
+     */
+    OIDC_JWKS_URL: z.url().optional(),
+    /** The audience every access token must include (Keycloak audience mapper). */
+    OIDC_AUDIENCE: z.string().min(1).default('docqa-api'),
+    /** The realm role that makes a user a tenant admin. */
+    OIDC_ADMIN_ROLE: z.string().min(1).default('tenant-admin'),
     REDIS_URL: z.url().default('redis://localhost:6379/0'),
     /** Questions one user may ask per minute. */
     QUERY_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).max(10_000).default(20),
