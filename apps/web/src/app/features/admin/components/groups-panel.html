@@ -64,8 +64,8 @@
 
     @if (selected(); as group) {
         <el-card>
-            <el-stack gap="2">
-                <h3 class="el-text-h5">Members of {{ group.name }}</h3>
+            <h3 elCardHeader class="el-text-h5">Members of {{ group.name }}</h3>
+            <el-stack elCardContent gap="2">
                 @for (m of members(); track m.user.id) {
                     <el-slide-toggle
                         [inputId]="'member-' + m.user.id"

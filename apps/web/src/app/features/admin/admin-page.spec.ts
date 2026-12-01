@@ -64,6 +64,17 @@ describe('AdminPage', () => {
         expect(root.querySelector('el-table[ariaLabel="Groups"]')?.textContent).toContain('hr');
     });
 
+    it("shows a group's members as toggles", async () => {
+        const root = await render(api());
+        button(root, 'Choose members of hr').click();
+        await vi.waitFor(() => {
+            TestBed.tick();
+            const card = root.querySelector('el-card');
+            expect(card?.textContent).toContain('Members of hr');
+            expect(card?.querySelectorAll('el-slide-toggle')).toHaveLength(2);
+        });
+    });
+
     it('tells members they are not admins instead of failing', async () => {
         const forbidden = new HttpErrorResponse({ status: 403 });
         const root = await render(api({ adminUsers: vi.fn(() => throwError(() => forbidden)) }));
