@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject } from '@a
 import { RouterLink } from '@angular/router';
 import { ElAlert } from '@docqa/ui/alert/alert';
 import { ElStack } from '@docqa/ui/stack/stack';
+import { Auth } from '../../core/auth/auth';
 import { DevSession } from '../../core/auth/dev-session';
 import { DocumentTable } from './components/document-table';
 import { UploadPanel } from './components/upload-panel';
@@ -24,7 +25,10 @@ export class DocumentsPage {
     private readonly session = inject(DevSession);
     private readonly list = inject(DocumentList);
     private readonly queue = inject(UploadQueue);
-    protected readonly hasUser = computed((): boolean => this.session.user() !== null);
+    private readonly auth = inject(Auth);
+    protected readonly hasUser = computed(
+        (): boolean => this.auth.signedIn() || this.session.user() !== null,
+    );
 
     constructor() {
         // Reload when the acting user changes or an upload completes.

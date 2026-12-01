@@ -14,6 +14,29 @@
             >Documents</a
         >
     </nav>
+    @if (authEnabled()) {
+        <div class="app__account">
+            @if (profile(); as user) {
+                <span class="app__user">
+                    {{ user.name }}
+                    @if (user.isAdmin) {
+                        <span class="el-text-muted">(admin)</span>
+                    }
+                </span>
+                <el-button
+                    variant="secondary"
+                    size="sm"
+                    iconStart="right-from-bracket"
+                    (click)="signOut()"
+                    >Sign out</el-button
+                >
+            } @else {
+                <el-button size="sm" iconStart="right-to-bracket" (click)="signIn()"
+                    >Sign in</el-button
+                >
+            }
+        </div>
+    }
 </header>
 <main id="main" class="app__main">
     <router-outlet />

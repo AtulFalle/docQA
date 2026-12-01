@@ -315,10 +315,12 @@ jobs:
           docker compose -f infra/docker/docker-compose.yml --profile app \
             up -d --build postgres qdrant otel-lgtm langfuse backend-migrate ai-api backend
 
-      - name: Wait for the backend
+      # Readiness, not liveness: it also needs Postgres and ai-api, so the checks below never
+      # race a service that is still starting.
+      - name: Wait for the backend and its dependencies
         run: |
           for _ in $(seq 1 60); do
-            curl -fsS http://localhost:3000/api/v1/health && exit 0
+            curl -fsS http://localhost:3000/api/v1/health/ready && exit 0
             sleep 2
           done
           exit 1

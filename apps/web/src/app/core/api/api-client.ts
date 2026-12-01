@@ -16,6 +16,7 @@ import {
     type UploadPlan,
 } from '@docqa/contracts';
 import { type Observable, catchError, of, throwError } from 'rxjs';
+import { Auth } from '../auth/auth';
 import { DevSession } from '../auth/dev-session';
 import { DEV_USER_HEADER } from '../http/dev-user.interceptor';
 import { type QueryStreamUpdate, queryStream } from './query-stream';
@@ -30,6 +31,7 @@ function isReadinessBody(body: unknown): body is ReadinessResponse {
 export class ApiClient {
     private readonly http = inject(HttpClient);
     private readonly session = inject(DevSession);
+    private readonly auth = inject(Auth);
 
     liveness(): Observable<LivenessResponse> {
         return this.http.get<LivenessResponse>(`${BASE}/health`);
@@ -80,8 +82,10 @@ export class ApiClient {
             'X-Request-ID': crypto.randomUUID(),
             'Idempotency-Key': idempotencyKey,
         };
+        const token = this.auth.accessToken();
         const user = this.session.user();
-        if (user) headers[DEV_USER_HEADER] = user;
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+        else if (user) headers[DEV_USER_HEADER] = user;
         return queryStream(`${BASE}/queries`, {
             method: 'QUERY',
             headers,
