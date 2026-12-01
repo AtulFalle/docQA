@@ -1,6 +1,346 @@
 {
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/admin/users": {
+      "get": {
+        "operationId": "AdminController_users_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantUserList"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a tenant admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Users of your tenant, with their docQA group memberships",
+        "tags": ["admin"]
+      }
+    },
+    "/api/v1/admin/users/{userId}": {
+      "patch": {
+        "operationId": "AdminController_updateUser_v1",
+        "parameters": [
+          {
+            "name": "userId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTenantUserRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantUser"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Demoting or deactivating yourself",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a tenant admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such user in your tenant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Change a user's role, or deactivate or reactivate them",
+        "tags": ["admin"]
+      }
+    },
+    "/api/v1/admin/groups": {
+      "get": {
+        "operationId": "AdminController_groups_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantGroupList"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a tenant admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Groups of your tenant, with member counts",
+        "tags": ["admin"]
+      },
+      "post": {
+        "operationId": "AdminController_createGroup_v1",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGroupRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantGroup"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a tenant admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A group with that name exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Create a group",
+        "tags": ["admin"]
+      }
+    },
+    "/api/v1/admin/groups/{groupId}": {
+      "delete": {
+        "operationId": "AdminController_deleteGroup_v1",
+        "parameters": [
+          {
+            "name": "groupId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": "Not a tenant admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such group in your tenant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Delete a group, its memberships and its document grants",
+        "tags": ["admin"]
+      }
+    },
+    "/api/v1/admin/groups/{groupId}/members/{userId}": {
+      "put": {
+        "operationId": "AdminController_addMember_v1",
+        "parameters": [
+          {
+            "name": "groupId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": "Not a tenant admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such group or user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Add a user to a group (idempotent)",
+        "tags": ["admin"]
+      },
+      "delete": {
+        "operationId": "AdminController_removeMember_v1",
+        "parameters": [
+          {
+            "name": "groupId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": "Not a tenant admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a member of that group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Remove a user from a group",
+        "tags": ["admin"]
+      }
+    },
+    "/api/v1/dev/users": {
+      "get": {
+        "operationId": "DevUsersController_list_v1",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DevUser"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "Seeded users to act as (AUTH_MODE=dev, local only)",
+        "tags": ["dev"]
+      }
+    },
     "/api/v1/health": {
       "get": {
         "operationId": "HealthController_liveness_v1",
@@ -69,29 +409,6 @@
         },
         "summary": "Build and runtime metadata",
         "tags": ["info"]
-      }
-    },
-    "/api/v1/dev/users": {
-      "get": {
-        "operationId": "DevUsersController_list_v1",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/DevUser"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "Seeded users to act as (AUTH_MODE=dev, local only)",
-        "tags": ["dev"]
       }
     },
     "/api/v1/answers/{answerId}/feedback": {
@@ -679,6 +996,17 @@
         "additionalProperties": false,
         "description": "`POST /api/v1/uploads/{id}/complete`: the document, version and ingest job it created."
       },
+      "CreateGroupRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": ["name"],
+        "additionalProperties": false,
+        "description": "`POST /api/v1/admin/groups`: create a local group. Names are unique in a tenant."
+      },
       "DependencyChecks": {
         "type": "object",
         "additionalProperties": {
@@ -875,6 +1203,10 @@
         "additionalProperties": false,
         "description": "GET /api/v1/health — liveness."
       },
+      "MembershipSource": {
+        "type": "string",
+        "enum": ["local", "idp"]
+      },
       "QueryAnswer": {
         "type": "object",
         "properties": {
@@ -1002,6 +1334,106 @@
         "required": ["rating"],
         "additionalProperties": false,
         "description": "Body of `PUT /api/v1/answers/{answerId}/feedback`. Sending it again replaces the rating."
+      },
+      "TenantGroup": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/MembershipSource",
+            "description": "`idp` groups mirror Keycloak groups of the same name."
+          },
+          "memberCount": {
+            "type": "number"
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/IsoDateTime"
+          }
+        },
+        "required": ["id", "name", "source", "memberCount", "createdAt"],
+        "additionalProperties": false,
+        "description": "A group of the admin's tenant. Document ACLs can grant access to a group."
+      },
+      "TenantGroupList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TenantGroup"
+            }
+          }
+        },
+        "required": ["items"],
+        "additionalProperties": false,
+        "description": "`GET /api/v1/admin/groups` response: every group of the tenant, by name."
+      },
+      "TenantUser": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "email": {
+            "type": "string",
+            "description": "Shown instead of the name when there is none; absent after erasure."
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/UserRole"
+          },
+          "deactivated": {
+            "type": "boolean",
+            "description": "Deactivated users cannot sign in and see nothing."
+          },
+          "lastLoginAt": {
+            "$ref": "#/components/schemas/IsoDateTime"
+          },
+          "groupIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Id"
+            },
+            "description": "Groups the user is a member of in docQA (not those that come only from Keycloak)."
+          }
+        },
+        "required": ["id", "role", "deactivated", "groupIds"],
+        "additionalProperties": false,
+        "description": "A user of the admin's tenant, as `GET /api/v1/admin/users` lists them."
+      },
+      "TenantUserList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TenantUser"
+            }
+          }
+        },
+        "required": ["items"],
+        "additionalProperties": false,
+        "description": "`GET /api/v1/admin/users` response: every user of the tenant, by name."
+      },
+      "UpdateTenantUserRequest": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/UserRole"
+          },
+          "deactivated": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "description": "`PATCH /api/v1/admin/users/{id}`: change a user's role or deactivate them. Admins cannot demote or deactivate themselves, so a tenant always keeps one admin."
       },
       "UploadMimeType": {
         "type": "string",

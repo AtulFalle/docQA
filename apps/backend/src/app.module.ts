@@ -5,6 +5,7 @@ import { LoggerModule } from 'nestjs-pino';
 import { AllExceptionsFilter } from './common/all-exceptions.filter';
 import { loggerParams } from './common/logger.config';
 import { type Env, validateEnv } from './config/env';
+import { AdminModule } from './admin/admin.module';
 import { AuthModule } from './auth/auth.module';
 import { DocumentsModule } from './documents/documents.module';
 import { FeedbackModule } from './feedback/feedback.module';
@@ -30,6 +31,7 @@ import { UploadsModule } from './uploads/uploads.module';
         }),
         PrismaModule,
         RedisModule,
+        AdminModule,
         HealthModule,
         InfoModule,
         AuthModule,

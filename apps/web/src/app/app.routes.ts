@@ -19,6 +19,11 @@ export const appRoutes: Route[] = [
             import('./features/documents/documents-page').then((m) => m.DocumentsPage),
     },
     {
+        path: 'admin',
+        title: 'Administration',
+        loadComponent: () => import('./features/admin/admin-page').then((m) => m.AdminPage),
+    },
+    {
         path: '**',
         title: 'Page not found',
         loadComponent: () =>

@@ -1,0 +1,83 @@
+<el-stack gap="3">
+    <h2 class="el-text-h4">Groups</h2>
+
+    <form (submit)="$event.preventDefault(); create()">
+        <el-stack gap="2">
+            <el-label htmlFor="group-name">New group</el-label>
+            <el-stack direction="row" gap="2" align="start" wrap>
+                <el-input
+                    inputId="group-name"
+                    name="groupName"
+                    placeholder="For example: finance"
+                    [(value)]="newName"
+                    [error]="nameError() !== null"
+                    ariaDescribedby="group-name-error"
+                />
+                <el-button type="submit" iconStart="plus" [disabled]="store.busy()"
+                    >Create group</el-button
+                >
+            </el-stack>
+            @if (nameError(); as message) {
+                <el-form-error id="group-name-error" role="alert">{{ message }}</el-form-error>
+            }
+        </el-stack>
+    </form>
+
+    <el-table [data]="rows()" [empty]="rows().length === 0" ariaLabel="Groups" size="sm">
+        <el-table-column name="name" label="Group">
+            <ng-template elTableCell let-row>
+                @if (row | groupRow; as r) {
+                    {{ r.name }}
+                    @if (r.fromKeycloak) {
+                        <el-chip>Keycloak</el-chip>
+                    }
+                }
+            </ng-template>
+        </el-table-column>
+        <el-table-column name="members" label="Members" align="end" />
+        <el-table-column name="actions" label="Actions">
+            <ng-template elTableCell let-row>
+                @if (row | groupRow; as r) {
+                    <el-stack direction="row" gap="2" wrap>
+                        <el-button
+                            variant="secondary"
+                            size="sm"
+                            [ariaLabel]="'Choose members of ' + r.name"
+                            (click)="select(r)"
+                            >Members</el-button
+                        >
+                        <el-button
+                            variant="ghost"
+                            size="sm"
+                            iconStart="trash"
+                            [disabled]="store.busy()"
+                            [ariaLabel]="'Delete group ' + r.name"
+                            (click)="remove(r)"
+                            >Delete</el-button
+                        >
+                    </el-stack>
+                }
+            </ng-template>
+        </el-table-column>
+        <p elTableEmpty class="el-text-muted">No groups yet. Create one above.</p>
+    </el-table>
+
+    @if (selected(); as group) {
+        <el-card>
+            <el-stack gap="2">
+                <h3 class="el-text-h5">Members of {{ group.name }}</h3>
+                @for (m of members(); track m.user.id) {
+                    <el-slide-toggle
+                        [inputId]="'member-' + m.user.id"
+                        [checked]="m.member"
+                        [disabled]="store.busy()"
+                        (checkedChange)="setMember(m, $event)"
+                        >{{ m.name }}</el-slide-toggle
+                    >
+                } @empty {
+                    <p class="el-text-muted">No users in this tenant yet.</p>
+                }
+            </el-stack>
+        </el-card>
+    }
+</el-stack>

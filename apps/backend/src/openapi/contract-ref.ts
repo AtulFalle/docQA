@@ -5,6 +5,7 @@ export type ContractName =
     | 'AskQuestionRequest'
     | 'CompleteUploadRequest'
     | 'CompleteUploadResponse'
+    | 'CreateGroupRequest'
     | 'DevUser'
     | 'DocumentPage'
     | 'FeedbackResponse'
@@ -16,6 +17,11 @@ export type ContractName =
     | 'ReadinessResponse'
     | 'StartUploadRequest'
     | 'SubmitFeedbackRequest'
+    | 'TenantGroup'
+    | 'TenantGroupList'
+    | 'TenantUser'
+    | 'TenantUserList'
+    | 'UpdateTenantUserRequest'
     | 'UploadPlan';
 
 /**

@@ -1,0 +1,24 @@
+<el-stack gap="6">
+    <h1 class="el-text-h2">Administration</h1>
+
+    @switch (store.view().kind) {
+        @case ('loading') {
+            <el-progress indeterminate aria-label="Loading users and groups" />
+        }
+        @case ('forbidden') {
+            <el-alert color="warning">Only tenant admins can manage users and groups.</el-alert>
+        }
+        @case ('error') {
+            <el-alert color="error">The users and groups could not be loaded.</el-alert>
+        }
+        @default {
+            <div aria-live="polite">
+                @if (store.actionError(); as message) {
+                    <el-alert color="error">{{ message }}</el-alert>
+                }
+            </div>
+            <dq-users-table />
+            <dq-groups-panel />
+        }
+    }
+</el-stack>
