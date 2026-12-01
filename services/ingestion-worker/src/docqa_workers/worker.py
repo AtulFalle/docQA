@@ -13,11 +13,12 @@ from docqa_core.logging import configure_logging, get_logger
 from docqa_core.telemetry import setup_telemetry, shutdown_telemetry
 from docqa_workers.activities.ingest import IngestActivities
 from docqa_workers.activities.jobs import JobActivities
-from docqa_workers.container import build_ingest_activities
+from docqa_workers.container import build_ingest_activities, build_permission_activities
 from docqa_workers.dispatcher import Dispatcher
 from docqa_workers.jobs import JobStore
 from docqa_workers.log_context import LogContextInterceptor
 from docqa_workers.workflows.ingest import IngestDocumentWorkflow
+from docqa_workers.workflows.permissions import PermissionSyncWorkflow
 
 
 async def run_worker(settings: Settings) -> None:
@@ -36,11 +37,16 @@ async def run_worker(settings: Settings) -> None:
     sessions = make_sessionmaker(engine)
     jobs = JobStore(sessions)
     ingest = build_ingest_activities(settings, sessions)
+    permissions, close_permissions = build_permission_activities(settings, sessions)
     worker = Worker(
         client,
         task_queue=settings.temporal_task_queue,
-        workflows=[IngestDocumentWorkflow],
-        activities=[*_ingest_steps(ingest), JobActivities(jobs).finish_job],
+        workflows=[IngestDocumentWorkflow, PermissionSyncWorkflow],
+        activities=[
+            *_ingest_steps(ingest),
+            permissions.sync_permissions,
+            JobActivities(jobs).finish_job,
+        ],
         interceptors=[LogContextInterceptor()],
     )
     get_logger(__name__).info(
@@ -61,6 +67,7 @@ async def run_worker(settings: Settings) -> None:
                 _ = tasks.create_task(dispatcher.run_forever())
     finally:
         await ingest.aclose()
+        await close_permissions()
         await engine.dispose()
 
 

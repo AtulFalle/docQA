@@ -1,14 +1,15 @@
 """Dispatcher: admitted jobs start one workflow each; failures go back to the queue."""
 
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import pytest
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from docqa_core.config import DispatcherSettings
 from docqa_core.value_sets import JobKind, JobStatus
-from docqa_workers.dispatcher import Dispatcher, workflow_id_for
+from docqa_workers.activities.permissions import SyncInput
+from docqa_workers.dispatcher import Dispatcher, workflow_for, workflow_id_for
 from docqa_workers.jobs import AdmittedJob, JobTarget
 
 TENANT = uuid.uuid4()
@@ -127,6 +128,25 @@ async def test_dispatcher_fails_job_kinds_it_has_no_workflow_for() -> None:
 
     assert client.starts == []
     assert jobs.finished == [(admitted.job_id, JobStatus.FAILED, "unsupported_job")]
+
+
+async def test_dispatcher_starts_a_permission_sync_for_the_document() -> None:
+    admitted, target = ingest_job(JobKind.PERMISSION_SYNC)
+    jobs = FakeJobs(admitted=[admitted], targets={admitted.job_id: target})
+    client = FakeClient()
+
+    await dispatcher(jobs, client).tick()
+
+    (params, workflow_id, _) = client.starts[0]
+    assert isinstance(params, SyncInput)
+    assert params.document_id == str(target.document_id)
+    assert workflow_id == workflow_id_for(admitted.job_id)
+
+
+def test_jobs_without_the_links_their_workflow_needs_have_no_workflow() -> None:
+    _, target = ingest_job()
+    assert workflow_for(replace(target, document_version_id=None)) is None
+    assert workflow_for(replace(target, kind=JobKind.PERMISSION_SYNC, document_id=None)) is None
 
 
 async def test_dispatcher_skips_a_job_whose_row_is_gone() -> None:

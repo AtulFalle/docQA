@@ -133,6 +133,28 @@ class QdrantIndex:
             VectorHit(chunk_id=UUID(str(point.id)), score=point.score) for point in result.points
         ]
 
+    async def set_document_principals(
+        self, *, tenant_id: UUID, document_id: UUID, principals: Sequence[str]
+    ) -> None:
+        """Replace ``acl_principals`` on every point of one document (permission sync)."""
+        await self._client.set_payload(
+            self.collection,
+            payload={"acl_principals": list(principals)},
+            points=models.FilterSelector(
+                filter=models.Filter(
+                    must=[
+                        models.FieldCondition(
+                            key="tenant_id", match=models.MatchValue(value=str(tenant_id))
+                        ),
+                        models.FieldCondition(
+                            key="document_id", match=models.MatchValue(value=str(document_id))
+                        ),
+                    ]
+                )
+            ),
+            wait=True,
+        )
+
     async def delete_tenant(self, tenant_id: UUID) -> None:
         """Delete every point of one tenant (the dev seed replaces whole tenants)."""
         await self._client.delete(
