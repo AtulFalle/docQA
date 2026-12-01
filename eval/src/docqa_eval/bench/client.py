@@ -1,0 +1,115 @@
+"""Drives the backend the way the web app does: presigned multipart upload, then job polling.
+
+Black box on purpose: only the public HTTP API, as a seeded dev user (``AUTH_MODE=dev``) or
+with a bearer token (``AUTH_MODE=oidc``).
+"""
+
+import hashlib
+import time
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+
+DEV_USER_HEADER = "X-Docqa-Dev-User"
+JOB_DONE = frozenset({"succeeded", "failed", "cancelled"})
+
+
+class BenchError(RuntimeError):
+    """A benchmark step failed in a way the run cannot continue from."""
+
+
+@dataclass(frozen=True)
+class Upload:
+    """A finished upload: the document and the ingest job it started."""
+
+    document_id: str
+    job_id: str
+
+
+@dataclass(frozen=True)
+class JobOutcome:
+    """How an ingest job ended, and when the bench saw it end."""
+
+    status: str
+    error_code: str | None
+    finished_monotonic: float
+
+
+class BackendClient:
+    """A thin client for the parts of the backend API the bench uses."""
+
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        dev_user: str | None = None,
+        token: str | None = None,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        """Talk to ``base_url`` (for example http://localhost:3000) as one user."""
+        headers: dict[str, str] = {}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        elif dev_user:
+            headers[DEV_USER_HEADER] = dev_user
+        self._api = httpx.Client(
+            base_url=f"{base_url}/api/v1", headers=headers, timeout=120, transport=transport
+        )
+        # Part URLs are presigned for the web origin; they carry their own auth.
+        self._storage = httpx.Client(timeout=300, transport=transport)
+
+    def close(self) -> None:
+        """Close both HTTP clients."""
+        self._api.close()
+        self._storage.close()
+
+    def upload(
+        self, filename: str, content: bytes, *, mime: str, visibility: str = "tenant"
+    ) -> Upload:
+        """Upload ``content`` through presigned multipart parts and complete it."""
+        plan = self._json(
+            self._api.post(
+                "/uploads",
+                json={
+                    "filename": filename,
+                    "sizeBytes": len(content),
+                    "mimeType": mime,
+                    "sha256": hashlib.sha256(content).hexdigest(),
+                },
+            ),
+            201,
+        )
+        size = int(plan["partSizeBytes"])
+        for part in plan["partUrls"]:
+            start = (int(part["partNumber"]) - 1) * size
+            response = self._storage.put(part["url"], content=content[start : start + size])
+            if response.status_code != 200:  # noqa: PLR2004 - HTTP OK
+                raise BenchError(f"part {part['partNumber']} of {filename}: {response.status_code}")
+        done = self._json(
+            self._api.post(
+                f"/uploads/{plan['uploadId']}/complete", json={"visibility": visibility}
+            ),
+            202,
+        )
+        return Upload(document_id=done["documentId"], job_id=done["jobId"])
+
+    def wait_for_job(self, job_id: str, *, timeout_s: float, poll_s: float = 0.5) -> JobOutcome:
+        """Poll the job until it ends; raise if it does not end within ``timeout_s``."""
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            job = self._json(self._api.get(f"/jobs/{job_id}"), 200)
+            if job.get("status") in JOB_DONE:
+                return JobOutcome(job["status"], job.get("errorCode"), time.monotonic())
+            time.sleep(poll_s)
+        raise BenchError(f"job {job_id} did not finish within {timeout_s:.0f} s")
+
+    @staticmethod
+    def _json(response: httpx.Response, expected: int) -> dict[str, Any]:
+        if response.status_code != expected:
+            raise BenchError(
+                f"{response.request.method} {response.request.url.path}: "
+                f"{response.status_code} {response.text[:300]}"
+            )
+        body: dict[str, Any] = response.json()
+        return body

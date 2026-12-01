@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help dev backend db-migrate db-migrate-dev seed js-check e2e format check lint-imports deps-check audit setup up down logs ps up-app ai-api worker lint fmt typecheck test test-unit eval-validate docker-build contracts contracts-check verify-observability verify-analytics clean
+.PHONY: help dev backend db-migrate db-migrate-dev seed js-check e2e format check lint-imports deps-check audit setup up down logs ps up-app ai-api worker lint fmt typecheck test test-unit eval-validate docker-build contracts contracts-check verify-observability verify-analytics bench-large clean
 
 COMPOSE = docker compose -f infra/docker/docker-compose.yml
 
@@ -27,6 +27,10 @@ ps: ## Show infra container status
 
 up-app: ## Start infra + all app containers (web :8088, backend :3000, ai-api :8001, worker)
 	$(COMPOSE) --profile app up -d --build
+
+BENCH_LABEL ?= local
+bench-large: ## G1 benchmark: 100- and 5000-page PDFs, worker memory and throughput; results on the Grafana Goal board (needs `make up-app` and `make seed`)
+	uv run docqa-bench --label "$(BENCH_LABEL)" large-docs
 
 verify-observability: ## Check one request is traceable in Loki + Tempo (needs `make up-app`)
 	uv run python -I infra/scripts/verify_observability.py
