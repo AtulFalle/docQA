@@ -229,6 +229,8 @@ services:
       # dev (local only): act as a seeded user named by the X-Docqa-Dev-User header; run
       # `make seed` for the users. oidc: Keycloak access tokens (AUTH_MODE=oidc make up-app).
       AUTH_MODE: ${AUTH_MODE:-dev}
+      # Questions per user per minute; benchmarks raise it to measure load, not the limit.
+      QUERY_RATE_LIMIT_PER_MINUTE: ${QUERY_RATE_LIMIT_PER_MINUTE:-20}
       OIDC_ISSUER_URL: http://localhost:8180/realms/docqa
       OIDC_JWKS_URL: http://keycloak:8080/realms/docqa/protocol/openid-connect/certs
       # Feedback becomes a score on the answer's Langfuse trace.
