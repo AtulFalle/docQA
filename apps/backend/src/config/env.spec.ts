@@ -28,6 +28,14 @@ describe('validateEnv', () => {
         expect(() => validateEnv({ DATABASE_URL: 'not a url' })).toThrow(/DATABASE_URL/);
     });
 
+    it('runs tenant transactions as docqa_backend and accepts only a plain role name', () => {
+        const url = 'postgresql://u:p@localhost:5432/db';
+        expect(validateEnv({ DATABASE_URL: url }).DATABASE_RLS_ROLE).toBe('docqa_backend');
+        expect(() =>
+            validateEnv({ DATABASE_URL: url, DATABASE_RLS_ROLE: 'x"; DROP TABLE users; --' }),
+        ).toThrow(/DATABASE_RLS_ROLE/);
+    });
+
     it('throws when DATABASE_URL is missing', () => {
         expect(() => validateEnv({})).toThrow(/DATABASE_URL/);
     });
