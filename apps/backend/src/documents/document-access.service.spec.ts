@@ -12,14 +12,26 @@ const owner: Principal = { tenantId: 't-1', userId: 'u-owner', role: 'member', g
 
 interface Fake {
     service: DocumentAccessService;
-    calls: { create: unknown[]; update: unknown[]; audits: string[]; revisions: number };
+    calls: {
+        create: unknown[];
+        update: unknown[];
+        audits: string[];
+        revisions: number;
+        jobs: unknown[];
+    };
 }
 
 function setup(
-    options: { readable?: boolean; manager?: boolean; admins?: number; existing?: boolean } = {},
+    options: {
+        readable?: boolean;
+        manager?: boolean;
+        admins?: number;
+        existing?: boolean;
+        queuedSync?: boolean;
+    } = {},
 ): Fake {
     const { readable = true, manager = true, admins = 1, existing = false } = options;
-    const calls: Fake['calls'] = { create: [], update: [], audits: [], revisions: 0 };
+    const calls: Fake['calls'] = { create: [], update: [], audits: [], revisions: 0, jobs: [] };
     const tx = {
         $queryRaw: async () => [{ readable, manager }],
         user: { findFirst: async () => ({ id: 'u-2' }) },
@@ -46,6 +58,10 @@ function setup(
             update: async () => {
                 calls.revisions += 1;
             },
+        },
+        job: {
+            findFirst: async () => (options.queuedSync ? { id: 'job-queued' } : null),
+            create: async ({ data }: { data: unknown }) => calls.jobs.push(data),
         },
         auditLog: {
             create: async ({ data }: { data: { action: string } }) =>
@@ -82,6 +98,23 @@ describe('DocumentAccessService', () => {
             principalName: 'Everyone in the tenant',
             permission: 'read',
         });
+    });
+
+    it('queues one permission sync per change, reusing a sync that is still queued', async () => {
+        const fresh = setup();
+        await fresh.service.revoke(owner, 'd-1', 'acl-1');
+        expect(fresh.calls.jobs).toEqual([
+            expect.objectContaining({
+                tenantId: 't-1',
+                kind: 'permission_sync',
+                documentId: 'd-1',
+                createdBy: 'u-owner',
+            }),
+        ]);
+
+        const pending = setup({ queuedSync: true });
+        await pending.service.revoke(owner, 'd-1', 'acl-1');
+        expect(pending.calls.jobs).toEqual([]);
     });
 
     it("replaces a principal's earlier grant instead of adding a second one", async () => {
