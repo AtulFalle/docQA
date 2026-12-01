@@ -13,6 +13,8 @@ export interface DocumentRow {
     detail: string;
     size: string;
     createdAt: string;
+    /** Whether you may change who can access it. */
+    canManage: boolean;
 }
 
 export function toDocumentRow(doc: DocumentSummary): DocumentRow {
@@ -26,6 +28,7 @@ export function toDocumentRow(doc: DocumentSummary): DocumentRow {
         detail: rejection || jobText(doc.job),
         size: formatBytes(doc.sizeBytes),
         createdAt: doc.createdAt,
+        canManage: doc.canManageAccess === true,
     };
 }
 

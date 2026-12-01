@@ -1,13 +1,16 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import {
+    type AccessPrincipals,
     type AskQuestionRequest,
     type CompleteUploadRequest,
     type CompleteUploadResponse,
     type CreateGroupRequest,
     type DevUser,
+    type DocumentAccess,
     type DocumentPage,
     type FeedbackResponse,
+    type GrantDocumentAccessRequest,
     type InfoResponse,
     type JobProgress,
     type LivenessResponse,
@@ -160,5 +163,26 @@ export class ApiClient {
     setGroupMember(groupId: string, userId: string, member: boolean): Observable<void> {
         const url = `${BASE}/admin/groups/${groupId}/members/${userId}`;
         return member ? this.http.put<void>(url, null) : this.http.delete<void>(url);
+    }
+
+    // --- Document access (the document's managers only; 403/404 otherwise) ---
+
+    documentAccess(documentId: string): Observable<DocumentAccess> {
+        return this.http.get<DocumentAccess>(`${BASE}/documents/${documentId}/access`);
+    }
+
+    grantDocumentAccess(
+        documentId: string,
+        body: GrantDocumentAccessRequest,
+    ): Observable<DocumentAccess> {
+        return this.http.put<DocumentAccess>(`${BASE}/documents/${documentId}/access`, body);
+    }
+
+    revokeDocumentAccess(documentId: string, entryId: string): Observable<void> {
+        return this.http.delete<void>(`${BASE}/documents/${documentId}/access/${entryId}`);
+    }
+
+    accessPrincipals(): Observable<AccessPrincipals> {
+        return this.http.get<AccessPrincipals>(`${BASE}/access/principals`);
     }
 }

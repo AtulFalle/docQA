@@ -59,6 +59,11 @@ describe('DocumentsService', () => {
             ],
         );
 
+        // First call: readable documents; second: the ones the member may manage (admin grant).
+        tx.$queryRaw
+            .mockResolvedValueOnce([{ id: 'd-2' }, { id: 'd-1' }])
+            .mockResolvedValueOnce([{ id: 'd-1' }]);
+
         const page = await service.list(member, {});
 
         expect(tx.document.findMany).toHaveBeenCalledWith(
@@ -83,6 +88,7 @@ describe('DocumentsService', () => {
                     progressCurrent: 640,
                     progressTotal: 2000,
                 },
+                canManageAccess: false,
             },
             {
                 id: 'd-1',
@@ -92,6 +98,7 @@ describe('DocumentsService', () => {
                 sizeBytes: 2048,
                 mimeType: 'application/pdf',
                 createdAt: '2026-11-30T09:00:00.000Z',
+                canManageAccess: true,
             },
         ]);
     });

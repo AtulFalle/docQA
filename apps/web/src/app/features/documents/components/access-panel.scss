@@ -1,0 +1,24 @@
+// Block `access`: the document access panel.
+.access {
+    &__entries {
+        display: flex;
+        flex-direction: column;
+        gap: var(--el-space-2);
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    &__entry {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--el-space-3);
+    }
+
+    &__choices {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--el-space-2);
+    }
+}

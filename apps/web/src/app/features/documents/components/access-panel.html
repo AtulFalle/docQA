@@ -1,0 +1,87 @@
+@if (store.target(); as doc) {
+    <el-card>
+        <el-stack elCardHeader direction="row" justify="between" align="center" wrap>
+            <h2 id="access-heading" class="el-text-h4">Who can access {{ doc.title }}</h2>
+            <el-button variant="ghost" size="sm" iconStart="xmark" (click)="store.close()"
+                >Close</el-button
+            >
+        </el-stack>
+        <el-stack elCardContent gap="4">
+            @switch (store.view().kind) {
+                @case ('loading') {
+                    <el-progress indeterminate aria-label="Loading who can access this document" />
+                }
+                @case ('error') {
+                    <el-alert color="error">{{ loadError() }}</el-alert>
+                }
+                @case ('loaded') {
+                    <div aria-live="polite">
+                        @if (store.actionError(); as message) {
+                            <el-alert color="error">{{ message }}</el-alert>
+                        }
+                    </div>
+
+                    <ul class="access__entries" aria-labelledby="access-heading">
+                        @for (entry of store.entries(); track entry.id) {
+                            <li class="access__entry">
+                                <span>{{ entry.principalName }}</span>
+                                <el-chip
+                                    [color]="entry.permission === 'admin' ? 'info' : 'neutral'"
+                                    >{{ labels[entry.permission] }}</el-chip
+                                >
+                                <el-button
+                                    variant="ghost"
+                                    size="sm"
+                                    iconStart="trash"
+                                    [disabled]="store.busy()"
+                                    [ariaLabel]="'Remove access for ' + entry.principalName"
+                                    (click)="revoke(entry)"
+                                    >Remove</el-button
+                                >
+                            </li>
+                        } @empty {
+                            <li class="el-text-muted">Nobody has access yet.</li>
+                        }
+                    </ul>
+
+                    <el-stack gap="2">
+                        <h3 id="access-who" class="el-text-h5">Give access to</h3>
+                        <div class="access__choices" role="group" aria-labelledby="access-who">
+                            @for (option of options(); track option.key) {
+                                <el-chip
+                                    [appearance]="whoKey() === option.key ? 'filled' : 'outlined'"
+                                    [color]="whoKey() === option.key ? 'info' : 'neutral'"
+                                    [ariaLabel]="
+                                        option.label + (whoKey() === option.key ? ', chosen' : '')
+                                    "
+                                    (clicked)="choose(option)"
+                                    >{{ option.label }}</el-chip
+                                >
+                            }
+                        </div>
+                        <h3 id="access-level" class="el-text-h5">Permission</h3>
+                        <div class="access__choices" role="group" aria-labelledby="access-level">
+                            @for (p of permissions; track p) {
+                                <el-chip
+                                    [appearance]="permission() === p ? 'filled' : 'outlined'"
+                                    [color]="permission() === p ? 'info' : 'neutral'"
+                                    [ariaLabel]="labels[p] + (permission() === p ? ', chosen' : '')"
+                                    (clicked)="permission.set(p)"
+                                    >{{ labels[p] }}</el-chip
+                                >
+                            }
+                        </div>
+                        <el-stack direction="row">
+                            <el-button
+                                iconStart="user-plus"
+                                [disabled]="!chosen() || store.busy()"
+                                (click)="grant()"
+                                >Give access</el-button
+                            >
+                        </el-stack>
+                    </el-stack>
+                }
+            }
+        </el-stack>
+    </el-card>
+}

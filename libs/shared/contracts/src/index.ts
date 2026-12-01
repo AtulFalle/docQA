@@ -11,6 +11,7 @@ export * from './lib/documents/upload.models';
 export * from './lib/access/access.models';
 export * from './lib/access/dev-user.models';
 export * from './lib/access/admin.models';
+export * from './lib/access/document-access.models';
 export * from './lib/jobs/job.models';
 export * from './lib/queries/query.models';
 

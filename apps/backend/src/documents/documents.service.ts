@@ -79,10 +79,16 @@ export class DocumentsService {
                     tx,
                     page.flatMap((d) => d.versions.map((v) => v.id)),
                 );
+                const managed = await manageableIds(
+                    tx,
+                    principal.userId,
+                    page.map((d) => d.id),
+                );
                 const items = page.flatMap((d) => {
                     const version = d.versions[0];
                     if (!version) return [];
-                    return [toSummary(d, version, jobs.get(version.id))];
+                    const summary = toSummary(d, version, jobs.get(version.id));
+                    return [{ ...summary, canManageAccess: managed.has(d.id) }];
                 });
                 const last = page.at(-1);
                 return documents.length > limit && last
@@ -113,6 +119,14 @@ async function accessibleIds(tx: Tx, userId: string): Promise<string[]> {
     const rows = await tx.$queryRaw<{ id: string }[]>`
         SELECT accessible_document_ids(${userId}::uuid) AS id`;
     return rows.map((r) => r.id);
+}
+
+/** Which of `documentIds` the user may manage (an `admin` grant, or tenant admin). */
+async function manageableIds(tx: Tx, userId: string, documentIds: string[]): Promise<Set<string>> {
+    if (documentIds.length === 0) return new Set();
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+        SELECT accessible_document_ids(${userId}::uuid, 'admin', ${documentIds}::uuid[]) AS id`;
+    return new Set(rows.map((r) => r.id));
 }
 
 async function latestJobs(tx: Tx, versionIds: string[]): Promise<Map<string, JobRow>> {
