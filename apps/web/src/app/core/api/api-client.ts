@@ -5,6 +5,7 @@ import {
     type AskQuestionRequest,
     type CompleteUploadRequest,
     type CompleteUploadResponse,
+    type CreateGroupRequest,
     type DevUser,
     type DocumentAccess,
     type DocumentPage,
@@ -16,9 +17,15 @@ import {
     type ReadinessResponse,
     type StartUploadRequest,
     type SubmitFeedbackRequest,
+    type TenantGroup,
+    type TenantGroupList,
+    type TenantUser,
+    type TenantUserList,
+    type UpdateTenantUserRequest,
     type UploadPlan,
 } from '@docqa/contracts';
 import { type Observable, catchError, of, throwError } from 'rxjs';
+import { Auth } from '../auth/auth';
 import { DevSession } from '../auth/dev-session';
 import { DEV_USER_HEADER } from '../http/dev-user.interceptor';
 import { type QueryStreamUpdate, queryStream } from './query-stream';
@@ -33,6 +40,7 @@ function isReadinessBody(body: unknown): body is ReadinessResponse {
 export class ApiClient {
     private readonly http = inject(HttpClient);
     private readonly session = inject(DevSession);
+    private readonly auth = inject(Auth);
 
     liveness(): Observable<LivenessResponse> {
         return this.http.get<LivenessResponse>(`${BASE}/health`);
@@ -83,8 +91,10 @@ export class ApiClient {
             'X-Request-ID': crypto.randomUUID(),
             'Idempotency-Key': idempotencyKey,
         };
+        const token = this.auth.accessToken();
         const user = this.session.user();
-        if (user) headers[DEV_USER_HEADER] = user;
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+        else if (user) headers[DEV_USER_HEADER] = user;
         return queryStream(`${BASE}/queries`, {
             method: 'QUERY',
             headers,
@@ -126,6 +136,33 @@ export class ApiClient {
 
     job(jobId: string): Observable<JobProgress> {
         return this.http.get<JobProgress>(`${BASE}/jobs/${jobId}`);
+    }
+
+    // --- Tenant administration (tenant admins only; the backend answers 403 otherwise) ---
+
+    adminUsers(): Observable<TenantUserList> {
+        return this.http.get<TenantUserList>(`${BASE}/admin/users`);
+    }
+
+    updateAdminUser(userId: string, body: UpdateTenantUserRequest): Observable<TenantUser> {
+        return this.http.patch<TenantUser>(`${BASE}/admin/users/${userId}`, body);
+    }
+
+    adminGroups(): Observable<TenantGroupList> {
+        return this.http.get<TenantGroupList>(`${BASE}/admin/groups`);
+    }
+
+    createGroup(body: CreateGroupRequest): Observable<TenantGroup> {
+        return this.http.post<TenantGroup>(`${BASE}/admin/groups`, body);
+    }
+
+    deleteGroup(groupId: string): Observable<void> {
+        return this.http.delete<void>(`${BASE}/admin/groups/${groupId}`);
+    }
+
+    setGroupMember(groupId: string, userId: string, member: boolean): Observable<void> {
+        const url = `${BASE}/admin/groups/${groupId}/members/${userId}`;
+        return member ? this.http.put<void>(url, null) : this.http.delete<void>(url);
     }
 
     // --- Document access (the document's managers only; 403/404 otherwise) ---

@@ -19,5 +19,11 @@ COPY apps/web/nginx/default.conf.template /etc/nginx/templates/default.conf.temp
 ENV BACKEND_URL=http://backend:3000
 ENV STORAGE_URL=http://rustfs:9000
 ENV STORAGE_BUCKET=docqa-raw
+# Sign-in (served as /config.json). oidc unless told otherwise: fail closed.
+ENV AUTH_MODE=oidc
+ENV OIDC_ISSUER_URL=http://localhost:8180/realms/docqa
+ENV OIDC_CLIENT_ID=docqa-web
+# Origin of the issuer, allowed in the page's connect-src for the token requests.
+ENV OIDC_ORIGIN=http://localhost:8180
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --retries=3 CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
