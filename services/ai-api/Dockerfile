@@ -5,7 +5,7 @@ WORKDIR /app
 COPY . /app
 RUN uv sync --no-dev --package docqa-ai-api --no-editable
 
-FROM python:3.12-slim-bookworm AS runtime
+FROM python:3.15-slim-bookworm AS runtime
 # Pull in Debian security fixes newer than the base image. CI rebuilds this stage without the
 # layer cache (no-cache-filters: runtime), so every build gets the current fixes.
 RUN apt-get update \
