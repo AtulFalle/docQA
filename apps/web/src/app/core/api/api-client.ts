@@ -4,6 +4,7 @@ import {
     type AskQuestionRequest,
     type CompleteUploadRequest,
     type CompleteUploadResponse,
+    type CreateGroupRequest,
     type DevUser,
     type DocumentPage,
     type FeedbackResponse,
@@ -13,6 +14,11 @@ import {
     type ReadinessResponse,
     type StartUploadRequest,
     type SubmitFeedbackRequest,
+    type TenantGroup,
+    type TenantGroupList,
+    type TenantUser,
+    type TenantUserList,
+    type UpdateTenantUserRequest,
     type UploadPlan,
 } from '@docqa/contracts';
 import { type Observable, catchError, of, throwError } from 'rxjs';
@@ -127,5 +133,32 @@ export class ApiClient {
 
     job(jobId: string): Observable<JobProgress> {
         return this.http.get<JobProgress>(`${BASE}/jobs/${jobId}`);
+    }
+
+    // --- Tenant administration (tenant admins only; the backend answers 403 otherwise) ---
+
+    adminUsers(): Observable<TenantUserList> {
+        return this.http.get<TenantUserList>(`${BASE}/admin/users`);
+    }
+
+    updateAdminUser(userId: string, body: UpdateTenantUserRequest): Observable<TenantUser> {
+        return this.http.patch<TenantUser>(`${BASE}/admin/users/${userId}`, body);
+    }
+
+    adminGroups(): Observable<TenantGroupList> {
+        return this.http.get<TenantGroupList>(`${BASE}/admin/groups`);
+    }
+
+    createGroup(body: CreateGroupRequest): Observable<TenantGroup> {
+        return this.http.post<TenantGroup>(`${BASE}/admin/groups`, body);
+    }
+
+    deleteGroup(groupId: string): Observable<void> {
+        return this.http.delete<void>(`${BASE}/admin/groups/${groupId}`);
+    }
+
+    setGroupMember(groupId: string, userId: string, member: boolean): Observable<void> {
+        const url = `${BASE}/admin/groups/${groupId}/members/${userId}`;
+        return member ? this.http.put<void>(url, null) : this.http.delete<void>(url);
     }
 }

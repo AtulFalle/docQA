@@ -1,0 +1,61 @@
+<el-stack gap="3">
+    <h2 class="el-text-h4">Users</h2>
+    <el-table [data]="rows()" [empty]="rows().length === 0" ariaLabel="Users" size="sm">
+        <el-table-column name="name" label="User">
+            <ng-template elTableCell let-row>
+                @if (row | userRow; as r) {
+                    {{ r.name }}
+                    @if (r.email) {
+                        <span class="el-text-muted">{{ r.email }}</span>
+                    }
+                }
+            </ng-template>
+        </el-table-column>
+        <el-table-column name="role" label="Role">
+            <ng-template elTableCell let-row>
+                @if (row | userRow; as r) {
+                    <el-chip [color]="r.isAdmin ? 'info' : 'neutral'">{{
+                        r.isAdmin ? 'Admin' : 'Member'
+                    }}</el-chip>
+                }
+            </ng-template>
+        </el-table-column>
+        <el-table-column name="status" label="Status">
+            <ng-template elTableCell let-row>
+                @if (row | userRow; as r) {
+                    <el-chip [color]="r.deactivated ? 'error' : 'success'">{{
+                        r.deactivated ? 'Deactivated' : 'Active'
+                    }}</el-chip>
+                }
+            </ng-template>
+        </el-table-column>
+        <el-table-column name="groups" label="Groups" />
+        <el-table-column name="actions" label="Actions">
+            <ng-template elTableCell let-row>
+                @if (row | userRow; as r) {
+                    <el-stack direction="row" gap="2" wrap>
+                        <el-button
+                            variant="secondary"
+                            size="sm"
+                            [disabled]="store.busy()"
+                            [ariaLabel]="(r.isAdmin ? 'Make member: ' : 'Make admin: ') + r.name"
+                            (click)="toggleRole(r)"
+                            >{{ r.isAdmin ? 'Make member' : 'Make admin' }}</el-button
+                        >
+                        <el-button
+                            variant="ghost"
+                            size="sm"
+                            [disabled]="store.busy()"
+                            [ariaLabel]="(r.deactivated ? 'Reactivate: ' : 'Deactivate: ') + r.name"
+                            (click)="toggleActive(r)"
+                            >{{ r.deactivated ? 'Reactivate' : 'Deactivate' }}</el-button
+                        >
+                    </el-stack>
+                }
+            </ng-template>
+        </el-table-column>
+        <p elTableEmpty class="el-text-muted">
+            No users yet. Users appear after they first sign in.
+        </p>
+    </el-table>
+</el-stack>

@@ -25,7 +25,7 @@ describe('App', () => {
         const links = Array.from(el.querySelectorAll('.app__nav-link')).map((a) =>
             a.textContent?.trim(),
         );
-        expect(links).toEqual(['Status', 'Ask', 'Documents']);
+        expect(links).toEqual(['Status', 'Ask', 'Documents', 'Admin']);
         expect(el.querySelector('footer')?.textContent).toContain('v1.2.3');
     });
 
