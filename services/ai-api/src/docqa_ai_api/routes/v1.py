@@ -30,6 +30,10 @@ from docqa_core.domain.errors import DocqaError
 router = APIRouter(prefix="/v1", tags=["v1"])
 
 QUERY_ERRORS: dict[int | str, dict[str, Any]] = {
+    400: {
+        "model": ErrorResponse,
+        "description": "The question is empty or looks like an injection",
+    },
     401: {"model": ErrorResponse, "description": "No trusted principal on the request"},
     404: {"model": ErrorResponse, "description": "query_id is not a query of this user"},
     429: {"model": ErrorResponse, "description": "The model provider is rate limiting"},

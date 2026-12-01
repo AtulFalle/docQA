@@ -9,6 +9,7 @@ Rules from ``docs/engineering/rag-and-llm.md`` applied here:
   in order of first use.
 - With no source above ``min_score``, or no valid citation in the reply, the answer abstains.
   An abstention never calls the model with an empty context.
+- Before retrieval every question is cleaned and screened for prompt injection (``screened``).
 
 Each step reports to an ``AnswerTrace`` (timings from ``time.perf_counter``), which is how
 metrics, spans and Langfuse see an answer without this module knowing about any of them.
@@ -25,11 +26,21 @@ from docqa_core.config import AnsweringSettings
 from docqa_core.domain.access import Principal
 from docqa_core.domain.answers import Answer, Citation
 from docqa_core.domain.documents import ScoredChunk
+from docqa_core.domain.errors import InvalidInputError
 from docqa_core.domain.llm import LLMDelta, LLMRequest, LLMResponse, Message, Role, Usage
+from docqa_core.logging import get_logger
 from docqa_core.providers import LLMProvider
+from docqa_core.screening import Risk, clean_question, screen_question
+
+_log = get_logger(__name__)
 
 PROMPT_VERSION = "answer_v1"
 ABSTAIN_TEXT = "I could not find an answer to this in the documents you have access to."
+EMPTY_QUESTION_TEXT = "The question is empty."
+REFUSAL_TEXT = (
+    "This question looks like an attempt to change how the assistant works, so it was not"
+    " answered. Please ask a question about your documents."
+)
 QUOTE_CHARS = 280
 _MARKER = re.compile(r"\[(\d+)\]")
 _SPACES = re.compile(r"[ \t]{2,}")
@@ -119,6 +130,7 @@ class Answerer:
         self, question: str, *, principal: Principal, trace: AnswerTrace = NO_TRACE
     ) -> Answer:
         """Answer ``question`` for ``principal`` from the documents they may read."""
+        question = screened(question)
         sources = await self._sources(question, principal, trace)
         if not sources:
             return _abstain()
@@ -138,6 +150,7 @@ class Answerer:
         The deltas are the model's raw output; only ``AnswerFinished`` carries the checked,
         renumbered citations, so clients replace the streamed text with it at the end.
         """
+        question = screened(question)
         sources = await self._sources(question, principal, trace)
         if not sources:
             yield AnswerFinished(_abstain())
@@ -177,6 +190,23 @@ class Answerer:
             ),
             max_output_tokens=self.settings.max_output_tokens,
         )
+
+
+def screened(question: str) -> str:
+    """Clean ``question`` and refuse a likely prompt injection (``docqa_core.screening``).
+
+    Raises ``InvalidInputError`` when nothing is left after cleaning or the risk is high. A
+    medium risk is answered; it and refusals are logged by rule id, never with the question.
+    """
+    question = clean_question(question)
+    if not question:
+        raise InvalidInputError(EMPTY_QUESTION_TEXT)
+    screening = screen_question(question)
+    if screening.risk is not Risk.LOW:
+        _log.warning("question.screened", risk=screening.risk, rules=list(screening.rules))
+    if screening.risk is Risk.HIGH:
+        raise InvalidInputError(REFUSAL_TEXT)
+    return question
 
 
 def _finish(response: LLMResponse, sources: list[ScoredChunk]) -> Answer:
