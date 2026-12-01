@@ -1,0 +1,356 @@
+{
+  "uid": "docqa-goal-board",
+  "title": "docQA · Goal board",
+  "description": "Benchmark evidence for the performance plan (Discussion #179): each goal's measured value, target and pass/fail, per run. Written by docqa-bench.",
+  "tags": ["docqa", "bench"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "refresh": "",
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "links": [
+    {
+      "title": "Plan: Discussion #179",
+      "type": "link",
+      "url": "https://github.com/AtulFalle/docQA/discussions/179",
+      "targetBlank": true
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "run",
+        "label": "Run",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "docqa-analytics"
+        },
+        "query": "SELECT label || ' · ' || to_char(started_at, 'YYYY-MM-DD HH24:MI') AS __text, id::text AS __value FROM bench.runs ORDER BY started_at DESC LIMIT 100",
+        "definition": "bench.runs, newest first",
+        "refresh": 1,
+        "sort": 0,
+        "includeAll": false,
+        "multi": false
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Goals met",
+      "description": "Goals that passed their target in the selected run (Discussion #179).",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 5
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "docqa-analytics"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "docqa-analytics"
+          },
+          "rawSql": "SELECT count(*) FILTER (WHERE status = 'pass') || ' / ' || count(*) AS met FROM bench.results WHERE run_id = '${run}'::uuid",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "/^met$/",
+          "values": false
+        },
+        "textMode": "value",
+        "colorMode": "none",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Failed or not measured",
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 5
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "docqa-analytics"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "docqa-analytics"
+          },
+          "rawSql": "SELECT count(*) FILTER (WHERE status <> 'pass') AS failing FROM bench.results WHERE run_id = '${run}'::uuid",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 3,
+      "type": "table",
+      "title": "Run",
+      "description": "Where and how the selected run was measured. Numbers are only comparable between runs on the same machine and models.",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 5
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "docqa-analytics"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "docqa-analytics"
+          },
+          "rawSql": "SELECT label, started_at, finished_at, git_commit AS commit, config->>'models' AS models, machine->>'docker_cpus' AS docker_cpus, machine->>'docker_memory_gib' AS docker_memory_gib FROM bench.runs WHERE id = '${run}'::uuid",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "table",
+      "title": "Goals",
+      "description": "Each goal's measured value against its target, and the value in the previous run with the same label.",
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 24,
+        "h": 10
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "docqa-analytics"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "docqa-analytics"
+          },
+          "rawSql": "SELECT r.goal, r.metric, round(r.value::numeric, 3) AS value, r.unit,\n       r.target_op || ' ' || r.target AS target, r.status,\n       round(prev.value::numeric, 3) AS previous\nFROM bench.results r\nJOIN bench.runs cur ON cur.id = r.run_id\nLEFT JOIN LATERAL (\n    SELECT p.value FROM bench.results p JOIN bench.runs pr ON pr.id = p.run_id\n    WHERE p.goal = r.goal AND pr.label = cur.label AND pr.started_at < cur.started_at\n    ORDER BY pr.started_at DESC LIMIT 1\n) prev ON true\nWHERE r.run_id = '${run}'::uuid\nORDER BY r.goal",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "status"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "pass": {
+                        "text": "PASS",
+                        "color": "green",
+                        "index": 0
+                      },
+                      "fail": {
+                        "text": "FAIL",
+                        "color": "red",
+                        "index": 1
+                      },
+                      "error": {
+                        "text": "NOT MEASURED",
+                        "color": "orange",
+                        "index": 2
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "type": "trend",
+      "title": "G1.2 Worker memory over each ingest (seconds since start)",
+      "description": "Worker memory from its cgroup while each document of the run ingests, from the moment it started. anon = memory the worker process holds; total = anon + file cache (counts towards the container limit). Lines at the same height for 100 and 5,000 pages mean memory does not grow with page count. Red line: the 1 GiB target.",
+      "gridPos": {
+        "x": 0,
+        "y": 15,
+        "w": 24,
+        "h": 9
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "docqa-analytics"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "docqa-analytics"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "refId": "A",
+          "rawSql": "WITH s AS (\n    SELECT series, value,\n           floor(extract(epoch FROM at - min(at) OVER (PARTITION BY series))) AS seconds\n    FROM bench.samples\n    WHERE run_id = '${run}'::uuid AND series LIKE 'worker_memory_%'\n)\nSELECT seconds,\n       max(value) FILTER (WHERE series = 'worker_memory_anon_small') AS \"process, small document\",\n       max(value) FILTER (WHERE series = 'worker_memory_anon_large') AS \"process, large document\",\n       max(value) FILTER (WHERE series = 'worker_memory_total_small') AS \"total, small document\",\n       max(value) FILTER (WHERE series = 'worker_memory_total_large') AS \"total, large document\"\nFROM s GROUP BY seconds ORDER BY seconds"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "decmbytes",
+          "min": 0,
+          "max": 1100,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": false,
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1024
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "seconds"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "max"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "xField": "seconds",
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Run history",
+      "description": "Every recorded run, newest first, with how many goals it met.",
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 24,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "docqa-analytics"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "docqa-analytics"
+          },
+          "rawSql": "SELECT ru.started_at, ru.label, ru.config->>'scenario' AS scenario, ru.config->>'models' AS models,\n       ru.git_commit AS commit,\n       count(re.*) FILTER (WHERE re.status = 'pass') || ' / ' || count(re.*) AS goals_met\nFROM bench.runs ru LEFT JOIN bench.results re ON re.run_id = ru.id\nGROUP BY ru.id ORDER BY ru.started_at DESC LIMIT 50",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ]
+    }
+  ]
+}

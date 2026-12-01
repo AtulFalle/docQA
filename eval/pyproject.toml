@@ -1,14 +1,17 @@
 [project]
 name = "docqa-eval"
 version = "0.1.0"
-description = "Golden-set schema, metrics and validation CLI for docQA retrieval evaluation"
+description = "Golden-set schema, metrics, validation CLI and benchmark harness for docQA"
 requires-python = ">=3.12"
 dependencies = [
+    "httpx>=0.27",
+    "psycopg[binary]>=3.2",
     "pydantic>=2.9",
 ]
 
 [project.scripts]
 docqa-eval = "docqa_eval.cli:main"
+docqa-bench = "docqa_eval.bench.cli:main"
 
 [build-system]
 requires = ["hatchling"]

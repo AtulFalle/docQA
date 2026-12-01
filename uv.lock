@@ -506,11 +506,17 @@ name = "docqa-eval"
 version = "0.1.0"
 source = { editable = "eval" }
 dependencies = [
+    { name = "httpx" },
+    { name = "psycopg", extra = ["binary"] },
     { name = "pydantic" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "pydantic", specifier = ">=2.9" }]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.27" },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
+    { name = "pydantic", specifier = ">=2.9" },
+]
 
 [[package]]
 name = "docqa-workers"
