@@ -19,9 +19,11 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 from docqa_core.config import DispatcherSettings
 from docqa_core.logging import get_logger
 from docqa_core.value_sets import JobKind, JobStatus
+from docqa_workers.activities.deletes import DeleteInput
 from docqa_workers.activities.ingest import IngestInput
 from docqa_workers.activities.permissions import SyncInput
 from docqa_workers.jobs import AdmittedJob, JobStore, JobTarget
+from docqa_workers.workflows.deletes import DeleteDocumentWorkflow
 from docqa_workers.workflows.ingest import IngestDocumentWorkflow
 from docqa_workers.workflows.permissions import PermissionSyncWorkflow
 
@@ -126,10 +128,13 @@ def workflow_for(target: JobTarget) -> tuple[Callable[..., Any], object] | None:
             document_id=str(target.document_id),
             document_version_id=str(target.document_version_id),
         )
+    ids = {
+        "job_id": str(target.job_id),
+        "tenant_id": str(target.tenant_id),
+        "document_id": str(target.document_id),
+    }
     if target.kind is JobKind.PERMISSION_SYNC:
-        return PermissionSyncWorkflow.run, SyncInput(
-            job_id=str(target.job_id),
-            tenant_id=str(target.tenant_id),
-            document_id=str(target.document_id),
-        )
+        return PermissionSyncWorkflow.run, SyncInput(**ids)
+    if target.kind is JobKind.DELETE:
+        return DeleteDocumentWorkflow.run, DeleteInput(**ids)
     return None

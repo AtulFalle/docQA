@@ -8,12 +8,18 @@ import {
     REJECTION_REASONS,
     VERSION_STATUSES,
 } from '@docqa/contracts';
+import { audit } from '../admin/audit';
 import { type Principal } from '../auth/principal';
 import { type Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { requireManager } from './document-access.service';
 
 export const DEFAULT_PAGE_SIZE = 25;
 export const MAX_PAGE_SIZE = 100;
+/** ADR 0006 §9 placeholder until ADR 0004 settles retention: deleted documents are kept 30 days. */
+export const PURGE_AFTER_DAYS = 30;
+const DAY_MS = 86_400_000;
+const DELETE_PRIORITY = 100;
 
 type Tx = Prisma.TransactionClient;
 
@@ -94,6 +100,47 @@ export class DocumentsService {
                 return documents.length > limit && last
                     ? { items, nextCursor: last.id }
                     : { items };
+            },
+            { userId: principal.userId },
+        );
+    }
+
+    /**
+     * Deletes a document (ADR 0006 §4.4, step 1): its managers only. The document and its
+     * versions are marked deleted at once, so lists and search stop showing it and the same file
+     * can be uploaded again; a `delete` job removes its vectors. Rows, chunks and the raw file
+     * stay until `purge_after` (30 days), and the change is audited.
+     */
+    delete(principal: Principal, documentId: string, now: Date = new Date()): Promise<void> {
+        const purgeAfter = new Date(now.getTime() + PURGE_AFTER_DAYS * DAY_MS);
+        return this.prisma.withTenant(
+            principal.tenantId,
+            async (tx) => {
+                await requireManager(tx, principal, documentId);
+                const marks = { deletedAt: now, deletedBy: principal.userId, purgeAfter };
+                await tx.document.update({
+                    where: { id: documentId },
+                    data: { ...marks, status: 'deleting' },
+                });
+                await tx.documentVersion.updateMany({
+                    where: { documentId, deletedAt: null },
+                    data: marks,
+                });
+                await tx.job.create({
+                    data: {
+                        tenantId: principal.tenantId,
+                        kind: 'delete',
+                        priority: DELETE_PRIORITY,
+                        documentId,
+                        createdBy: principal.userId,
+                    },
+                });
+                await audit(tx, principal, {
+                    action: 'document.delete',
+                    resourceType: 'document',
+                    resourceId: documentId,
+                    details: { purgeAfter: purgeAfter.toISOString() },
+                });
             },
             { userId: principal.userId },
         );

@@ -155,6 +155,25 @@ class QdrantIndex:
             wait=True,
         )
 
+    async def delete_document(self, *, tenant_id: UUID, document_id: UUID) -> None:
+        """Delete every point of one document, all versions (document delete)."""
+        await self._client.delete(
+            self.collection,
+            points_selector=models.FilterSelector(
+                filter=models.Filter(
+                    must=[
+                        models.FieldCondition(
+                            key="tenant_id", match=models.MatchValue(value=str(tenant_id))
+                        ),
+                        models.FieldCondition(
+                            key="document_id", match=models.MatchValue(value=str(document_id))
+                        ),
+                    ]
+                )
+            ),
+            wait=True,
+        )
+
     async def delete_tenant(self, tenant_id: UUID) -> None:
         """Delete every point of one tenant (the dev seed replaces whole tenants)."""
         await self._client.delete(

@@ -8,6 +8,7 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from docqa_core.config import DispatcherSettings
 from docqa_core.value_sets import JobKind, JobStatus
+from docqa_workers.activities.deletes import DeleteInput
 from docqa_workers.activities.permissions import SyncInput
 from docqa_workers.dispatcher import Dispatcher, workflow_for, workflow_id_for
 from docqa_workers.jobs import AdmittedJob, JobTarget
@@ -141,6 +142,18 @@ async def test_dispatcher_starts_a_permission_sync_for_the_document() -> None:
     assert isinstance(params, SyncInput)
     assert params.document_id == str(target.document_id)
     assert workflow_id == workflow_id_for(admitted.job_id)
+
+
+async def test_dispatcher_starts_a_delete_for_the_document() -> None:
+    admitted, target = ingest_job(JobKind.DELETE)
+    jobs = FakeJobs(admitted=[admitted], targets={admitted.job_id: target})
+    client = FakeClient()
+
+    await dispatcher(jobs, client).tick()
+
+    (params, _, _) = client.starts[0]
+    assert isinstance(params, DeleteInput)
+    assert params.document_id == str(target.document_id)
 
 
 def test_jobs_without_the_links_their_workflow_needs_have_no_workflow() -> None:
