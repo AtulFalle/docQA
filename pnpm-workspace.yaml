@@ -2,5 +2,8 @@ autoInstallPeers: true
 overrides:
   # @prisma/config@7 pins effect@3.20.0 (GHSA-7589-6fvf-x4pw); 3.22.1+ is patched.
   '@prisma/config>effect': ^3.22.1
+  # foreground-child (via @nx/jest > babel-plugin-istanbul) pulls cross-spawn 7.0.x
+  # (GHSA-ghv9-86vm-4v8m); 7.1.0+ is patched and API-compatible.
+  'cross-spawn@>=7.0.0 <7.1.0': ^7.1.2
 onlyBuiltDependencies:
   - nx
