@@ -101,7 +101,6 @@ def build_container(settings: Settings, engine: AsyncEngine | None = None) -> Co
             lookup_index=lambda: active_index(sessions),
             open_index=lambda collection: QdrantIndex(qdrant, collection),
             metrics=SearchMetrics.create(),
-            rrf_k=settings.retrieval.rrf_k,
         )
     retriever = Retriever(search=search, reranker=reranker)
     return Container(

@@ -10,12 +10,10 @@ Both apply the tenant and principal-set filter inside the search, before ranking
 so nothing the principal may not see can reach the reranker or the model.
 """
 
-import asyncio
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Protocol
-from uuid import UUID
 
 from opentelemetry.metrics import Histogram
 
@@ -24,7 +22,7 @@ from docqa_core.domain.access import Principal
 from docqa_core.domain.documents import ScoredChunk
 from docqa_core.domain.errors import ConfigError
 from docqa_core.providers import Embedder, Reranker, VectorStore
-from docqa_core.qdrant_index import QdrantIndex, VectorHit
+from docqa_core.qdrant_index import QdrantIndex
 from docqa_core.search_index import IndexTarget
 from docqa_core.telemetry import get_meter
 
@@ -102,10 +100,13 @@ IndexFactory = Callable[[str], QdrantIndex]
 
 @dataclass(slots=True)
 class HybridSearch:
-    """Qdrant vectors plus Postgres full-text search, fused, then loaded from Postgres.
+    """Dense and keyword (BM25) search fused inside Qdrant, then loaded from Postgres.
 
-    Loading re-applies the visibility rule, so a vector hit whose document was deleted,
-    replaced or had its grant revoked since it was indexed is dropped.
+    One Qdrant query prefetches dense and sparse candidates, each under the visibility filter,
+    and fuses them with RRF (``QdrantIndex.hybrid_search``), so keyword search costs an inverted
+    index lookup instead of ranking every matching row. Loading from Postgres re-applies the
+    visibility rule, so a hit whose document was deleted, replaced or had its grant revoked
+    since it was indexed is dropped.
     """
 
     embedder: Embedder
@@ -113,34 +114,24 @@ class HybridSearch:
     lookup_index: IndexLookup
     open_index: IndexFactory
     metrics: SearchMetrics
-    rrf_k: int = 60
     _index: QdrantIndex | None = field(default=None, init=False)
 
     async def search(self, question: str, *, principal: Principal, limit: int) -> list[ScoredChunk]:
         """Return up to ``limit`` visible chunks, best fused rank first."""
-        keyword = self.chunks.keyword_search(question, principal=principal, limit=limit)
-        vector_hits, keyword_hits = await asyncio.gather(
-            self._vector(question, principal, limit), self._timed("keyword", keyword)
-        )
-        fused = reciprocal_rank_fusion(
-            [hit.chunk_id for hit in vector_hits],
-            [hit.chunk_id for hit in keyword_hits],
-            k=self.rrf_k,
-            limit=limit,
-        )
-        loaded = await self.chunks.load([chunk_id for chunk_id, _ in fused], principal=principal)
-        found = [ScoredChunk(loaded[cid], score) for cid, score in fused if cid in loaded]
-        self.metrics.hits.record(len(vector_hits), {"source": "vector"})
-        self.metrics.hits.record(len(keyword_hits), {"source": "keyword"})
-        self.metrics.hits.record(len(found), {"source": "fused"})
-        return found
-
-    async def _vector(self, question: str, principal: Principal, limit: int) -> list[VectorHit]:
         index = await self._current_index()
         if index is None:  # nothing ingested yet
             return []
-        query = await self.embedder.embed_query(question)
-        return await self._timed("vector", index.search(query, principal=principal, limit=limit))
+        query = await self._timed("embed", self.embedder.embed_query(question))
+        hits = await self._timed(
+            "qdrant", index.hybrid_search(query, question, principal=principal, limit=limit)
+        )
+        loaded = await self._timed(
+            "load", self.chunks.load([hit.chunk_id for hit in hits], principal=principal)
+        )
+        found = [ScoredChunk(loaded[h.chunk_id], h.score) for h in hits if h.chunk_id in loaded]
+        self.metrics.hits.record(len(hits), {"source": "fused"})
+        self.metrics.hits.record(len(found), {"source": "visible"})
+        return found
 
     async def _current_index(self) -> QdrantIndex | None:
         if self._index is None:
@@ -161,18 +152,3 @@ class HybridSearch:
             return await work
         finally:
             self.metrics.duration.record(time.perf_counter() - started, {"source": source})
-
-
-def reciprocal_rank_fusion(
-    *rankings: Sequence[UUID], k: int, limit: int
-) -> list[tuple[UUID, float]]:
-    """Fuse rankings: each id scores ``sum(1 / (k + rank))``, rank counted from 1.
-
-    Ties are broken by id so the order is deterministic.
-    """
-    scores: dict[UUID, float] = {}
-    for ranking in rankings:
-        for rank, chunk_id in enumerate(ranking, start=1):
-            scores[chunk_id] = scores.get(chunk_id, 0.0) + 1.0 / (k + rank)
-    ordered = sorted(scores.items(), key=lambda item: (-item[1], str(item[0])))
-    return ordered[:limit]

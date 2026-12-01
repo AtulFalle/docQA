@@ -73,14 +73,14 @@ class RetrievalSettings(BaseModel):
     """Where ai-api searches (Discussion #164, PR 6).
 
     ``memory``: the configured ``vector_store`` provider, the fake in tests and with
-    ``dev_corpus_dir``. ``hybrid``: Qdrant vectors and Postgres full-text search over what the
-    worker ingested, fused with reciprocal rank fusion (``rrf_k``), both with the ACL pre-filter.
+    ``dev_corpus_dir``. ``hybrid``: dense and BM25 keyword search in Qdrant over what the worker
+    ingested, fused with reciprocal rank fusion inside Qdrant, with the ACL pre-filter
+    (Discussion #179).
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     mode: Literal["memory", "hybrid"] = "memory"
-    rrf_k: int = Field(default=60, ge=1, le=1000)
 
 
 class DispatcherSettings(BaseModel):

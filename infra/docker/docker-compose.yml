@@ -287,6 +287,9 @@ services:
     environment:
       <<: *app-env
       DOCQA_SERVICE_NAME: docqa-ai-api
+      # Uvicorn worker processes: one Python process saturates a core at about 50 concurrent
+      # questions (Discussion #179, G3.2), so ai-api runs several.
+      WEB_CONCURRENCY: ${AI_API_WORKERS:-4}
       # Local only (refused outside env=local): trust X-Docqa-* principal headers.
       DOCQA_INTERNAL_AUTH: dev_headers
       # Qdrant vectors plus Postgres full-text search over ingested documents. /corpus is for

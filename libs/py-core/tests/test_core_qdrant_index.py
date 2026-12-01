@@ -10,6 +10,7 @@ from docqa_core.domain import Chunk
 from docqa_core.domain.access import Principal
 from docqa_core.domain.errors import ConfigError, InvalidInputError
 from docqa_core.qdrant_index import QdrantIndex, VectorHit, point_payload, visibility_filter
+from docqa_core.sparse import encode_query
 from docqa_core.value_sets import Distance, UserRole
 
 QDRANT_URL = os.environ.get("DOCQA_TEST_QDRANT_URL")
@@ -35,8 +36,9 @@ def chunk(ordinal: int, principals: tuple[str, ...] = ("t",)) -> Chunk:
 class FakeClient:
     """Records calls like AsyncQdrantClient, holding one collection's size."""
 
-    def __init__(self, existing_size: int | None = None) -> None:
+    def __init__(self, existing_size: int | None = None, *, sparse: bool = True) -> None:
         self.existing_size = existing_size
+        self.sparse = sparse
         self.calls: list[tuple[str, tuple, dict]] = []
 
     def __getattr__(self, name: str):
@@ -48,7 +50,8 @@ class FakeClient:
                 params = models.CollectionParams(
                     vectors=models.VectorParams(
                         size=self.existing_size, distance=models.Distance.COSINE
-                    )
+                    ),
+                    sparse_vectors={"bm25": models.SparseVectorParams()} if self.sparse else None,
                 )
                 return type("Info", (), {"config": type("C", (), {"params": params})()})()
             if name == "count":
@@ -86,6 +89,7 @@ async def test_a_missing_collection_is_created_with_keyword_and_ordinal_indexes(
 
     ((_, kwargs),) = client.named("create_collection")
     assert kwargs["vectors_config"].size == 64
+    assert kwargs["sparse_vectors_config"]["bm25"].modifier == models.Modifier.IDF
     fields = [args[1] for args, _ in client.named("create_payload_index")]
     assert fields == [
         "tenant_id",
@@ -105,6 +109,12 @@ async def test_an_existing_collection_must_match_the_vector_size() -> None:
         )
 
 
+async def test_a_collection_from_before_hybrid_search_must_be_reindexed() -> None:
+    old = QdrantIndex(FakeClient(64, sparse=False), "c")  # type: ignore[arg-type]  # fake
+    with pytest.raises(ConfigError, match="re-indexed"):
+        await old.ensure_collection(dimension=64, distance=Distance.COSINE)
+
+
 async def test_upsert_writes_one_point_per_chunk_keyed_by_chunk_id() -> None:
     client = FakeClient()
     index = QdrantIndex(client, "c")  # type: ignore[arg-type]  # recording fake
@@ -114,6 +124,9 @@ async def test_upsert_writes_one_point_per_chunk_keyed_by_chunk_id() -> None:
 
     ((_, kwargs),) = client.named("upsert")
     assert [p.id for p in kwargs["points"]] == [str(chunk(0).id), str(chunk(1).id)]
+    first = kwargs["points"][0].vector
+    assert first[""] == [0.1, 0.2]
+    assert first["bm25"].indices  # "chunk 0" has keyword terms
     with pytest.raises(InvalidInputError):
         await index.upsert([chunk(0)], [])
 
@@ -148,16 +161,31 @@ def test_tenant_admins_are_filtered_by_tenant_only() -> None:
     assert len(visibility_filter(admin).must) == 1  # type: ignore[arg-type]
 
 
-async def test_search_returns_chunk_ids_without_payloads() -> None:
+async def test_hybrid_search_fuses_dense_and_keyword_candidates_under_the_filter() -> None:
     client = FakeClient(4)
     index = QdrantIndex(client, "c")  # type: ignore[arg-type]  # recording fake
 
-    hits = await index.search([1.0, 0.0], principal=Principal(TENANT, DOC), limit=3)
+    hits = await index.hybrid_search(
+        [1.0, 0.0], "annual leave", principal=Principal(TENANT, DOC), limit=3
+    )
 
     assert hits == [VectorHit(VERSION, 0.5)]
     ((_, kwargs),) = client.named("query_points")
-    assert kwargs["limit"] == 3
-    assert kwargs["with_payload"] is False
+    dense, keyword = kwargs["prefetch"]
+    assert keyword.using == "bm25"
+    assert len(keyword.query.indices) == 2
+    assert dense.filter == keyword.filter == kwargs["query_filter"]
+    assert kwargs["query"].fusion == models.Fusion.RRF
+    assert (kwargs["limit"], kwargs["with_payload"]) == (3, False)
+
+
+async def test_a_question_of_only_stopwords_searches_dense_vectors_only() -> None:
+    client = FakeClient(4)
+    await QdrantIndex(client, "c").hybrid_search(  # type: ignore[arg-type]  # fake
+        [1.0, 0.0], "what is the", principal=Principal(TENANT, DOC), limit=3
+    )
+    ((_, kwargs),) = client.named("query_points")
+    assert len(kwargs["prefetch"]) == 1
 
 
 async def test_set_document_principals_rewrites_one_documents_points() -> None:
@@ -207,6 +235,22 @@ async def test_qdrant_index_against_a_real_server() -> None:
 
         await index.delete_version(tenant_id=TENANT, document_version_id=VERSION, from_ordinal=4)
         assert await index.count_version(tenant_id=TENANT, document_version_id=VERSION) == 4
+
+        # The stored BM25 vectors rank the chunk holding the rare term first ("2" is in one
+        # chunk, "chunk" in all of them, so IDF decides)...
+        keywords = encode_query("chunk 2")
+        by_keyword = await client.query_points(
+            collection,
+            query=models.SparseVector(indices=keywords.indices, values=keywords.values),
+            using="bm25",
+            limit=4,
+        )
+        assert str(by_keyword.points[0].id) == str(chunk(2).id)
+        # ...and the fused query returns visible chunks from both prefetches.
+        fused = await index.hybrid_search(
+            [1.0, 0.0, 0.0, 1.0], "chunk 2", principal=Principal(TENANT, DOC), limit=4
+        )
+        assert {h.chunk_id for h in fused} == {chunk(n).id for n in range(4)}
 
         hits = await client.query_points(
             collection,

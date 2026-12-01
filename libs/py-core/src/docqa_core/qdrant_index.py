@@ -1,6 +1,8 @@
 """Writes chunk vectors to one Qdrant collection (one ``search_indexes`` row, ADR 0006).
 
-Points carry ids, vectors and filter fields only; Postgres owns the text. The point id is the
+Each point carries a dense vector (the embedder's) and a ``bm25`` sparse vector (keyword
+search, ``docqa_core.sparse``; Qdrant applies IDF), plus ids and filter fields. Postgres owns
+the text. Hybrid search fuses both inside Qdrant in one query. The point id is the
 chunk id, so re-indexing a batch overwrites its points instead of adding duplicates. Search
 filters on ``tenant_id`` and ``acl_principals`` before ranking (Discussion #164, PR 6).
 """
@@ -14,6 +16,9 @@ from qdrant_client import AsyncQdrantClient, models
 from docqa_core.domain.access import Principal
 from docqa_core.domain.documents import Chunk
 from docqa_core.domain.errors import ConfigError, InvalidInputError
+from docqa_core.ingestion import embedding_text
+from docqa_core.sparse import SparseVector as SparseLike
+from docqa_core.sparse import encode_document, encode_query
 from docqa_core.value_sets import Distance
 
 _DISTANCES = {
@@ -21,6 +26,7 @@ _DISTANCES = {
     Distance.DOT: models.Distance.DOT,
     Distance.EUCLID: models.Distance.EUCLID,
 }
+SPARSE = "bm25"
 # Payload fields search filters on; each gets a keyword index.
 _KEYWORD_FIELDS = ("tenant_id", "document_id", "document_version_id", "acl_principals")
 
@@ -75,10 +81,11 @@ class QdrantIndex:
         self.collection = collection
 
     async def ensure_collection(self, *, dimension: int, distance: Distance) -> None:
-        """Create the collection and its payload indexes if missing.
+        """Create the collection (dense + ``bm25`` sparse vectors) and its payload indexes.
 
         Raises:
-            ConfigError: If the collection exists with another vector size.
+            ConfigError: If the collection exists with another vector size, or without the
+                ``bm25`` sparse vectors (an index from before hybrid search: re-index it).
         """
         if await self._client.collection_exists(self.collection):
             info = await self._client.get_collection(self.collection)
@@ -89,10 +96,16 @@ class QdrantIndex:
                     f"Qdrant collection {self.collection!r} holds {size}-dimension vectors, "
                     f"but the embedder returns {dimension}"
                 )
+            if SPARSE not in (info.config.params.sparse_vectors or {}):
+                raise ConfigError(
+                    f"Qdrant collection {self.collection!r} has no {SPARSE!r} sparse vectors; "
+                    "it predates hybrid search and must be re-indexed"
+                )
             return
         await self._client.create_collection(
             self.collection,
             vectors_config=models.VectorParams(size=dimension, distance=_DISTANCES[distance]),
+            sparse_vectors_config={SPARSE: models.SparseVectorParams(modifier=models.Modifier.IDF)},
         )
         for field in _KEYWORD_FIELDS:
             await self._client.create_payload_index(
@@ -113,19 +126,35 @@ class QdrantIndex:
         if not chunks:
             return
         points = [
-            models.PointStruct(id=str(chunk.id), vector=list(vector), payload=point_payload(chunk))
+            models.PointStruct(
+                id=str(chunk.id),
+                vector={"": list(vector), SPARSE: _sparse(encode_document(embedding_text(chunk)))},
+                payload=point_payload(chunk),
+            )
             for chunk, vector in zip(chunks, vectors, strict=True)
         ]
         await self._client.upsert(self.collection, points=points, wait=True)
 
-    async def search(
-        self, vector: Sequence[float], *, principal: Principal, limit: int
+    async def hybrid_search(
+        self, vector: Sequence[float], question: str, *, principal: Principal, limit: int
     ) -> list[VectorHit]:
-        """Return up to ``limit`` chunk ids visible to ``principal``, most similar first."""
+        """Dense and keyword (BM25) candidates fused with RRF, in one Qdrant query.
+
+        Each prefetch applies the visibility filter, so hidden chunks never compete. A question
+        with no keyword terms (only stopwords) falls back to the dense candidates.
+        """
+        visible = visibility_filter(principal)
+        prefetch = [models.Prefetch(query=list(vector), filter=visible, limit=limit)]
+        keywords = encode_query(question)
+        if keywords.indices:
+            prefetch.append(
+                models.Prefetch(query=_sparse(keywords), using=SPARSE, filter=visible, limit=limit)
+            )
         result = await self._client.query_points(
             self.collection,
-            query=list(vector),
-            query_filter=visibility_filter(principal),
+            prefetch=prefetch,
+            query=models.FusionQuery(fusion=models.Fusion.RRF),
+            query_filter=visible,
             limit=limit,
             with_payload=False,
         )
@@ -233,3 +262,7 @@ class QdrantIndex:
     async def aclose(self) -> None:
         """Close the client."""
         await self._client.close()
+
+
+def _sparse(vector: SparseLike) -> models.SparseVector:
+    return models.SparseVector(indices=vector.indices, values=vector.values)
