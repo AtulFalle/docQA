@@ -21,6 +21,8 @@ import { PrismaService } from '../prisma/prisma.service';
 type Tx = Prisma.TransactionClient;
 
 export const TENANT_NAME = 'Everyone in the tenant';
+/** Same as uploads: someone is waiting for the change to apply to search. */
+const SYNC_PRIORITY = 100;
 
 const ACL_SELECT = {
     id: true,
@@ -38,8 +40,8 @@ type AclRow = Prisma.DocumentAclGetPayload<{ select: typeof ACL_SELECT }>;
  * Who may read, edit or manage a document. Its managers (tenant admins and holders of an
  * `admin` grant, per `accessible_document_ids`) may list and change the grants; anyone else gets
  * 404 if they cannot read the document and 403 if they can. Each change writes an audit entry,
- * bumps the document's `acl_revision` (the vector index re-syncs from it) and must leave at
- * least one `admin` grant.
+ * bumps the document's `acl_revision`, queues a `permission_sync` job for the vector index, and
+ * must leave at least one `admin` grant.
  */
 @Injectable()
 export class DocumentAccessService {
@@ -196,11 +198,34 @@ async function changed(
         where: { id: documentId },
         data: { aclRevision: { increment: 1 } },
     });
+    await queueSync(tx, principal, documentId);
     await audit(tx, principal, {
         action,
         resourceType: 'document',
         resourceId: documentId,
         details,
+    });
+}
+
+/**
+ * Queues a `permission_sync` job so the worker copies the new grants onto the document's
+ * vectors. A job still queued reads the grants when it runs, so it covers this change too; a
+ * running one may already have read them, so it does not.
+ */
+async function queueSync(tx: Tx, principal: Principal, documentId: string): Promise<void> {
+    const queued = await tx.job.findFirst({
+        where: { documentId, kind: 'permission_sync', status: 'queued' },
+        select: { id: true },
+    });
+    if (queued) return;
+    await tx.job.create({
+        data: {
+            tenantId: principal.tenantId,
+            kind: 'permission_sync',
+            priority: SYNC_PRIORITY,
+            documentId,
+            createdBy: principal.userId,
+        },
     });
 }
 
