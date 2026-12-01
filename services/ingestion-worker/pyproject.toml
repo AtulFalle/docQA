@@ -10,7 +10,7 @@ dependencies = [
     "docqa-core",
     "opentelemetry-api>=1.27",
     "qdrant-client~=1.12.1",
-    "sqlalchemy[asyncio]>=2.0.35",
+    "sqlalchemy[asyncio]>=2.1.9",
     "temporalio>=1.8",
 ]
 
