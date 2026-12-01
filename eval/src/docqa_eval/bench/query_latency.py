@@ -74,8 +74,17 @@ class LoadResult:
 
     @property
     def errors(self) -> int:
-        """Questions without HTTP 200 and a ``done`` event."""
-        return sum(1 for a in self.answers if a.status != HTTP_OK or not a.done)
+        """Application errors: the backend answered, but not 200 with a ``done`` event."""
+        return sum(1 for a in self.answers if a.status and (a.status != HTTP_OK or not a.done))
+
+    @property
+    def transport_errors(self) -> int:
+        """Requests that never got an HTTP response (status 0).
+
+        Connection resets on the test bed's network path (Docker Desktop port forwarding):
+        reported in the details, not counted as application errors.
+        """
+        return sum(1 for a in self.answers if not a.status)
 
 
 def sequential(client: BackendClient, asked: list[str]) -> LoadResult:
@@ -115,6 +124,8 @@ def _client_ms(result: LoadResult) -> dict[str, Any]:
         "client_p50_ms": round(percentile(ok, 50) or 0, 1),
         "client_p95_ms": round(percentile(ok, 95) or 0, 1),
         "throughput_qps": round(len(result.answers) / max(result.ended - result.started, 1e-6), 1),
+        "app_errors": result.errors,
+        "transport_errors": result.transport_errors,
     }
 
 
