@@ -9,6 +9,8 @@ twice. A job whose workflow cannot start goes back to the queue.
 import asyncio
 import contextlib
 import uuid
+from collections.abc import Callable
+from typing import Any
 
 from opentelemetry import metrics
 from temporalio.client import Client
@@ -18,8 +20,10 @@ from docqa_core.config import DispatcherSettings
 from docqa_core.logging import get_logger
 from docqa_core.value_sets import JobKind, JobStatus
 from docqa_workers.activities.ingest import IngestInput
-from docqa_workers.jobs import AdmittedJob, JobStore
+from docqa_workers.activities.permissions import SyncInput
+from docqa_workers.jobs import AdmittedJob, JobStore, JobTarget
 from docqa_workers.workflows.ingest import IngestDocumentWorkflow
+from docqa_workers.workflows.permissions import PermissionSyncWorkflow
 
 log = get_logger(__name__)
 _meter = metrics.get_meter("docqa.worker")
@@ -81,7 +85,8 @@ class Dispatcher:
         target = await self._jobs.target(job)
         if target is None:
             return
-        if target.kind is not JobKind.INGEST or target.document_version_id is None:
+        start = workflow_for(target)
+        if start is None:
             await self._jobs.finish(
                 tenant_id=job.tenant_id,
                 job_id=job.job_id,
@@ -90,16 +95,11 @@ class Dispatcher:
                 error_message=f"no workflow for {target.kind.value} jobs yet",
             )
             return
-        params = IngestInput(
-            job_id=str(job.job_id),
-            tenant_id=str(job.tenant_id),
-            document_id=str(target.document_id),
-            document_version_id=str(target.document_version_id),
-        )
+        run, params = start
         workflow_id = workflow_id_for(job.job_id)
         try:
             handle = await self._client.start_workflow(
-                IngestDocumentWorkflow.run, params, id=workflow_id, task_queue=self._task_queue
+                run, params, id=workflow_id, task_queue=self._task_queue
             )
         except WorkflowAlreadyStartedError:
             await self._jobs.started(job, workflow_id=workflow_id, run_id=None)
@@ -113,3 +113,23 @@ class Dispatcher:
         await self._jobs.started(job, workflow_id=workflow_id, run_id=handle.first_execution_run_id)
         _admitted.add(1, {"kind": target.kind.value})
         log.info("dispatcher.job_started", job_id=str(job.job_id), workflow_id=workflow_id)
+
+
+def workflow_for(target: JobTarget) -> tuple[Callable[..., Any], object] | None:
+    """The workflow and input for a job, or None when there is none for its kind or links."""
+    if target.document_id is None:
+        return None
+    if target.kind is JobKind.INGEST and target.document_version_id is not None:
+        return IngestDocumentWorkflow.run, IngestInput(
+            job_id=str(target.job_id),
+            tenant_id=str(target.tenant_id),
+            document_id=str(target.document_id),
+            document_version_id=str(target.document_version_id),
+        )
+    if target.kind is JobKind.PERMISSION_SYNC:
+        return PermissionSyncWorkflow.run, SyncInput(
+            job_id=str(target.job_id),
+            tenant_id=str(target.tenant_id),
+            document_id=str(target.document_id),
+        )
+    return None

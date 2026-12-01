@@ -110,7 +110,7 @@ class VersionStore:
             if row is None:
                 raise NotFoundError(f"document version {version_id} not found")
             version, title = row
-            principals = await _principals(session, version.document_id)
+            principals = await document_principals(session, version.document_id)
             declared = await session.scalar(
                 select(UploadSession.declared_sha256).where(
                     UploadSession.document_version_id == version_id
@@ -255,7 +255,8 @@ class VersionStore:
             )
 
 
-async def _principals(session: AsyncSession, document_id: uuid.UUID) -> tuple[str, ...]:
+async def document_principals(session: AsyncSession, document_id: uuid.UUID) -> tuple[str, ...]:
+    """The principal set of a document's grants, as Qdrant points carry it (sorted, unique)."""
     rows = await session.execute(
         select(DocumentAcl.principal_type, DocumentAcl.user_id, DocumentAcl.group_id).where(
             DocumentAcl.document_id == document_id

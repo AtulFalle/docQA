@@ -4,6 +4,8 @@ The same registries as ai-api, so the worker embeds with whatever embedder is co
 deterministic fake in CI, Ollama or an OpenAI-compatible server (llama.cpp, vLLM) for real runs.
 """
 
+from collections.abc import Awaitable, Callable
+
 from qdrant_client import AsyncQdrantClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -11,9 +13,11 @@ from docqa_core.config import ProviderSettings, Settings
 from docqa_core.providers import chunkers, embedders
 from docqa_core.qdrant_index import QdrantIndex
 from docqa_core.registry import Registry, import_plugins
-from docqa_core.search_index import EmbedderSpec, IndexTarget, resolve_index
+from docqa_core.search_index import EmbedderSpec, IndexTarget, active_index, resolve_index
 from docqa_workers.activities.ingest import IngestActivities, IngestDeps
+from docqa_workers.activities.permissions import PermissionActivities, PermissionDeps
 from docqa_workers.object_store import ObjectStore
+from docqa_workers.permissions import PermissionStore
 from docqa_workers.versions import VersionStore
 
 BUILTIN_PROVIDER_MODULES = ("docqa_core.providers.fakes",)
@@ -56,6 +60,19 @@ def build_ingest_activities(
             resolve_index=resolve,
         )
     )
+
+
+def build_permission_activities(
+    settings: Settings, sessions: async_sessionmaker[AsyncSession]
+) -> tuple[PermissionActivities, Callable[[], Awaitable[None]]]:
+    """Build the permission sync activity, and the call that closes its Qdrant client."""
+    qdrant = AsyncQdrantClient(url=settings.qdrant_url, timeout=30)
+    deps = PermissionDeps(
+        store=PermissionStore(sessions),
+        active_index=lambda: active_index(sessions),
+        index_for=lambda target: QdrantIndex(qdrant, target.collection),
+    )
+    return PermissionActivities(deps), qdrant.close
 
 
 def _create[T](registry: Registry[T], chosen: ProviderSettings) -> T:

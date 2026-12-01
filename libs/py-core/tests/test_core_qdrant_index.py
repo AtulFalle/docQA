@@ -160,6 +160,19 @@ async def test_search_returns_chunk_ids_without_payloads() -> None:
     assert kwargs["with_payload"] is False
 
 
+async def test_set_document_principals_rewrites_one_documents_points() -> None:
+    client = FakeClient(4)
+    index = QdrantIndex(client, "c")  # type: ignore[arg-type]  # recording fake
+
+    await index.set_document_principals(tenant_id=TENANT, document_id=DOC, principals=("t", "g:1"))
+
+    ((_, kwargs),) = client.named("set_payload")
+    assert kwargs["payload"] == {"acl_principals": ["t", "g:1"]}
+    tenant, document = kwargs["points"].filter.must
+    assert (tenant.key, tenant.match.value) == ("tenant_id", str(TENANT))
+    assert (document.key, document.match.value) == ("document_id", str(DOC))
+
+
 async def test_delete_tenant_filters_on_the_tenant() -> None:
     client = FakeClient(4)
     await QdrantIndex(client, "c").delete_tenant(TENANT)  # type: ignore[arg-type]  # fake
