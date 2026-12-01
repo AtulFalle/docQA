@@ -26,9 +26,11 @@ export const appConfig: ApplicationConfig = {
         // Create the theme service at startup so it sets data-el-theme on <html>.
         provideAppInitializer(() => void inject(ElThemeService)),
         // Read /config.json and finish a Keycloak sign-in redirect before the first navigation.
+        // inject() only works before the first await, so take both services first.
         provideAppInitializer(async () => {
-            const config = await inject(ConfigService).load();
-            await inject(Auth).init(config);
+            const configService = inject(ConfigService);
+            const auth = inject(Auth);
+            await auth.init(await configService.load());
         }),
     ],
 };
