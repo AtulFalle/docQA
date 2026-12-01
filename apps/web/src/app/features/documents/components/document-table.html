@@ -9,6 +9,11 @@
     @if (error(); as message) {
         <el-alert color="error">{{ message }}</el-alert>
     }
+    <div aria-live="polite">
+        @if (deleteError(); as message) {
+            <el-alert color="error">{{ message }}</el-alert>
+        }
+    </div>
 
     <el-table
         [data]="rows()"
@@ -36,18 +41,47 @@
                 }
             </ng-template>
         </el-table-column>
-        <el-table-column name="access" label="Access">
+        <el-table-column name="actions" label="Actions">
             <ng-template elTableCell let-row>
                 @if (row | documentRow; as r) {
                     @if (r.canManage) {
-                        <el-button
-                            variant="secondary"
-                            size="sm"
-                            iconStart="user-lock"
-                            [ariaLabel]="'Manage access to ' + r.title"
-                            (click)="manageAccess(r)"
-                            >Access</el-button
-                        >
+                        <el-stack direction="row" gap="2" wrap>
+                            <el-button
+                                variant="secondary"
+                                size="sm"
+                                iconStart="user-lock"
+                                [ariaLabel]="'Manage access to ' + r.title"
+                                (click)="manageAccess(r)"
+                                >Access</el-button
+                            >
+                            @if (confirming() === r.id) {
+                                <el-button
+                                    variant="primary"
+                                    size="sm"
+                                    iconStart="trash"
+                                    [loading]="deleting() === r.id"
+                                    [ariaLabel]="'Confirm deleting ' + r.title"
+                                    (click)="confirmDelete(r)"
+                                    >Confirm delete</el-button
+                                >
+                                <el-button
+                                    variant="ghost"
+                                    size="sm"
+                                    [disabled]="deleting() === r.id"
+                                    (click)="cancelDelete()"
+                                    >Cancel</el-button
+                                >
+                            } @else {
+                                <el-button
+                                    variant="ghost"
+                                    size="sm"
+                                    iconStart="trash"
+                                    [ariaLabel]="'Delete ' + r.title"
+                                    (click)="askDelete(r)"
+                                    >Delete</el-button
+                                >
+                            }
+                        </el-stack>
                     }
                 }
             </ng-template>

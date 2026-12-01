@@ -147,7 +147,12 @@ function principalKey(
         : { userId: null, groupId: principalId };
 }
 
-async function requireManager(tx: Tx, principal: Principal, documentId: string): Promise<void> {
+/** 404 unless the principal can read the document, 403 unless they may also manage it. */
+export async function requireManager(
+    tx: Tx,
+    principal: Principal,
+    documentId: string,
+): Promise<void> {
     const rows = await tx.$queryRaw<{ readable: boolean; manager: boolean }[]>`
         SELECT
             EXISTS (SELECT 1 FROM accessible_document_ids(${principal.userId}::uuid, 'read',

@@ -165,6 +165,11 @@ export class ApiClient {
         return member ? this.http.put<void>(url, null) : this.http.delete<void>(url);
     }
 
+    /** Deletes a document: hidden at once, purged after the grace period (managers only). */
+    deleteDocument(documentId: string): Observable<void> {
+        return this.http.delete<void>(`${BASE}/documents/${documentId}`);
+    }
+
     // --- Document access (the document's managers only; 403/404 otherwise) ---
 
     documentAccess(documentId: string): Observable<DocumentAccess> {

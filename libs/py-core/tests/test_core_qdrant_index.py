@@ -173,6 +173,15 @@ async def test_set_document_principals_rewrites_one_documents_points() -> None:
     assert (document.key, document.match.value) == ("document_id", str(DOC))
 
 
+async def test_delete_document_filters_on_tenant_and_document() -> None:
+    client = FakeClient(4)
+    await QdrantIndex(client, "c").delete_document(tenant_id=TENANT, document_id=DOC)  # type: ignore[arg-type]  # fake
+
+    ((_, kwargs),) = client.named("delete")
+    tenant, document = kwargs["points_selector"].filter.must
+    assert (tenant.match.value, document.match.value) == (str(TENANT), str(DOC))
+
+
 async def test_delete_tenant_filters_on_the_tenant() -> None:
     client = FakeClient(4)
     await QdrantIndex(client, "c").delete_tenant(TENANT)  # type: ignore[arg-type]  # fake

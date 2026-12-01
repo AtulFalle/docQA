@@ -5,6 +5,7 @@ deterministic fake in CI, Ollama or an OpenAI-compatible server (llama.cpp, vLLM
 """
 
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 
 from qdrant_client import AsyncQdrantClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -14,6 +15,7 @@ from docqa_core.providers import chunkers, embedders
 from docqa_core.qdrant_index import QdrantIndex
 from docqa_core.registry import Registry, import_plugins
 from docqa_core.search_index import EmbedderSpec, IndexTarget, active_index, resolve_index
+from docqa_workers.activities.deletes import DeleteActivities, DeleteDeps
 from docqa_workers.activities.ingest import IngestActivities, IngestDeps
 from docqa_workers.activities.permissions import PermissionActivities, PermissionDeps
 from docqa_workers.object_store import ObjectStore
@@ -62,17 +64,37 @@ def build_ingest_activities(
     )
 
 
-def build_permission_activities(
+@dataclass(frozen=True, slots=True)
+class IndexActivities:
+    """Activities that change existing points: permission sync and document delete."""
+
+    permissions: PermissionActivities
+    deletes: DeleteActivities
+    aclose: Callable[[], Awaitable[None]]
+
+
+def build_index_activities(
     settings: Settings, sessions: async_sessionmaker[AsyncSession]
-) -> tuple[PermissionActivities, Callable[[], Awaitable[None]]]:
-    """Build the permission sync activity, and the call that closes its Qdrant client."""
+) -> IndexActivities:
+    """Build permission sync and delete, sharing one Qdrant client (closed by ``aclose``)."""
     qdrant = AsyncQdrantClient(url=settings.qdrant_url, timeout=30)
-    deps = PermissionDeps(
-        store=PermissionStore(sessions),
-        active_index=lambda: active_index(sessions),
-        index_for=lambda target: QdrantIndex(qdrant, target.collection),
+    store = PermissionStore(sessions)
+
+    def index_for(target: IndexTarget) -> QdrantIndex:
+        return QdrantIndex(qdrant, target.collection)
+
+    async def lookup() -> IndexTarget | None:
+        return await active_index(sessions)
+
+    return IndexActivities(
+        permissions=PermissionActivities(
+            PermissionDeps(store=store, active_index=lookup, index_for=index_for)
+        ),
+        deletes=DeleteActivities(
+            DeleteDeps(is_deleted=store.is_deleted, active_index=lookup, index_for=index_for)
+        ),
+        aclose=qdrant.close,
     )
-    return PermissionActivities(deps), qdrant.close
 
 
 def _create[T](registry: Registry[T], chosen: ProviderSettings) -> T:

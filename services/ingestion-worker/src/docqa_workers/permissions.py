@@ -1,4 +1,4 @@
-"""Postgres side of permission sync: a document's grants now, and how far Qdrant has caught up.
+"""Postgres side of permission sync and delete: a document's grants, sync progress, delete mark.
 
 ``documents.acl_revision`` goes up with every grant change; ``acl_synced_revision`` records the
 revision whose principals the vector index holds. Each read and write runs in the document's
@@ -25,7 +25,7 @@ class GrantSnapshot:
 
 
 class PermissionStore:
-    """Reads grants and records sync progress."""
+    """Reads grants and delete marks, and records sync progress."""
 
     def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
         """Use ``sessions`` for every transaction."""
@@ -44,6 +44,15 @@ class PermissionStore:
                 return None
             principals = await document_principals(session, document_id)
             return GrantSnapshot(revision=revision, principals=principals)
+
+    async def is_deleted(self, tenant_id: uuid.UUID, document_id: uuid.UUID) -> bool:
+        """Whether the document exists and is marked deleted (``deleted_at`` set)."""
+        async with self._sessions() as session, session.begin():
+            await set_tenant_context(session, tenant_id)
+            deleted_at = await session.scalar(
+                select(Document.deleted_at).where(Document.id == document_id)
+            )
+            return deleted_at is not None
 
     async def mark_synced(
         self, tenant_id: uuid.UUID, document_id: uuid.UUID, revision: int

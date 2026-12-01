@@ -725,6 +725,48 @@
         "tags": ["documents"]
       }
     },
+    "/api/v1/documents/{documentId}": {
+      "delete": {
+        "operationId": "DocumentsController_delete_v1",
+        "parameters": [
+          {
+            "name": "documentId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": "You can read it but not manage it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such document you can read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Delete a document: hidden at once, purged after 30 days (its managers only)",
+        "tags": ["documents"]
+      }
+    },
     "/api/v1/jobs/{jobId}": {
       "get": {
         "operationId": "DocumentsController_job_v1",
