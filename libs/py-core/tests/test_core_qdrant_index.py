@@ -10,6 +10,7 @@ from docqa_core.domain import Chunk
 from docqa_core.domain.access import Principal
 from docqa_core.domain.errors import ConfigError, InvalidInputError
 from docqa_core.qdrant_index import QdrantIndex, VectorHit, point_payload, visibility_filter
+from docqa_core.sparse import encode_query
 from docqa_core.value_sets import Distance, UserRole
 
 QDRANT_URL = os.environ.get("DOCQA_TEST_QDRANT_URL")
@@ -235,11 +236,21 @@ async def test_qdrant_index_against_a_real_server() -> None:
         await index.delete_version(tenant_id=TENANT, document_version_id=VERSION, from_ordinal=4)
         assert await index.count_version(tenant_id=TENANT, document_version_id=VERSION) == 4
 
-        # A keyword the dense vectors know nothing about still finds its chunk.
-        keyword_only = await index.hybrid_search(
-            [0.0, 0.0, 1.0, 0.0], "chunk 2", principal=Principal(TENANT, DOC), limit=4
+        # The stored BM25 vectors rank the chunk holding the rare term first ("2" is in one
+        # chunk, "chunk" in all of them, so IDF decides)...
+        keywords = encode_query("chunk 2")
+        by_keyword = await client.query_points(
+            collection,
+            query=models.SparseVector(indices=keywords.indices, values=keywords.values),
+            using="bm25",
+            limit=4,
         )
-        assert keyword_only[0].chunk_id == chunk(2).id
+        assert str(by_keyword.points[0].id) == str(chunk(2).id)
+        # ...and the fused query returns visible chunks from both prefetches.
+        fused = await index.hybrid_search(
+            [1.0, 0.0, 0.0, 1.0], "chunk 2", principal=Principal(TENANT, DOC), limit=4
+        )
+        assert {h.chunk_id for h in fused} == {chunk(n).id for n in range(4)}
 
         hits = await client.query_points(
             collection,

@@ -5,7 +5,8 @@ Qdrant's inverted index returns the top-k matches without ranking every one, and
 modifier weighs each term by how rare it is across the collection. This module turns text into
 the term-frequency half of BM25:
 
-- tokens: lower-cased words (Unicode letters and digits), English stopwords removed, Snowball
+- tokens: lower-cased words (Unicode letters and digits; single letters dropped, single digits
+  kept, so "clause 7" keeps its number), English stopwords removed, Snowball
   stemmed so "employees" matches "employee";
 - index: a stable 31-bit hash of the stemmed term (the same on every machine and run);
 - value: ``tf * (k1 + 1) / (tf + k1 * (1 - b + b * len / avg_len))`` for documents, and 1.0 for
@@ -64,7 +65,7 @@ def terms(text: str) -> list[str]:
     return [
         _stem(word)
         for word in _TOKEN.findall(text.lower())
-        if word not in _STOPWORDS and len(word) > 1
+        if word not in _STOPWORDS and (len(word) > 1 or word.isdigit())
     ]
 
 

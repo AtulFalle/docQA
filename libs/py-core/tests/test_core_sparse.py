@@ -14,6 +14,10 @@ def test_terms_are_lowercased_stemmed_and_free_of_stopwords() -> None:
     ]
 
 
+def test_single_digits_are_kept_and_single_letters_dropped() -> None:
+    assert terms("Clause 7 of schedule B") == ["claus", "7", "schedul"]
+
+
 def test_queries_and_documents_share_term_ids() -> None:
     document = encode_document("Employees receive annual leave.")
     query = encode_query("employee leave")
