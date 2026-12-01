@@ -10,9 +10,9 @@ from docqa_core.config import Settings
 from docqa_core.db.session import make_engine, make_sessionmaker
 from docqa_core.domain import Chunk
 from docqa_core.domain.errors import ConfigError, DocumentRejectedError
+from docqa_core.search_index import EmbedderSpec, resolve_index
 from docqa_core.value_sets import RejectionReason, VersionStatus
 from docqa_workers.container import build_ingest_activities
-from docqa_workers.search_index import EmbedderSpec, resolve_index
 from docqa_workers.versions import Extracted, VersionStore
 
 URL = os.environ.get("DOCQA_TEST_DATABASE_URL")

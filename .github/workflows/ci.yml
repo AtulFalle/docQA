@@ -310,10 +310,10 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Start backend, ai-api, Langfuse and the LGTM stack
+      - name: Start backend, ai-api, Qdrant, Langfuse and the LGTM stack
         run: |
           docker compose -f infra/docker/docker-compose.yml --profile app \
-            up -d --build postgres otel-lgtm langfuse backend-migrate ai-api backend
+            up -d --build postgres qdrant otel-lgtm langfuse backend-migrate ai-api backend
 
       - name: Wait for the backend
         run: |

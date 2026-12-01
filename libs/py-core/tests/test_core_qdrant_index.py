@@ -7,9 +7,10 @@ import pytest
 from qdrant_client import AsyncQdrantClient, models
 
 from docqa_core.domain import Chunk
+from docqa_core.domain.access import Principal
 from docqa_core.domain.errors import ConfigError, InvalidInputError
-from docqa_core.qdrant_index import QdrantIndex, point_payload
-from docqa_core.value_sets import Distance
+from docqa_core.qdrant_index import QdrantIndex, VectorHit, point_payload, visibility_filter
+from docqa_core.value_sets import Distance, UserRole
 
 QDRANT_URL = os.environ.get("DOCQA_TEST_QDRANT_URL")
 TENANT = uuid.uuid4()
@@ -52,6 +53,9 @@ class FakeClient:
                 return type("Info", (), {"config": type("C", (), {"params": params})()})()
             if name == "count":
                 return models.CountResult(count=7)
+            if name == "query_points":
+                hit = models.ScoredPoint(id=str(VERSION), version=1, score=0.5)
+                return type("Response", (), {"points": [hit]})()
             return None
 
         return record
@@ -126,6 +130,42 @@ async def test_delete_version_can_keep_earlier_ordinals() -> None:
     assert second[1]["points_selector"].filter.must[2].range.gte == 5
     assert await index.count_version(tenant_id=TENANT, document_version_id=VERSION) == 7
     await index.aclose()
+
+
+def test_members_are_filtered_by_tenant_and_principal_set() -> None:
+    group = uuid.uuid4()
+    principal = Principal(tenant_id=TENANT, user_id=DOC, group_ids=frozenset({group}))
+
+    tenant, principals = visibility_filter(principal).must  # type: ignore[misc]
+
+    assert tenant.match.value == str(TENANT)  # type: ignore[union-attr]
+    assert principals.match.any == ["t", f"u:{DOC}", f"g:{group}"]  # type: ignore[union-attr]
+
+
+def test_tenant_admins_are_filtered_by_tenant_only() -> None:
+    admin = Principal(tenant_id=TENANT, user_id=DOC, role=UserRole.ADMIN)
+
+    assert len(visibility_filter(admin).must) == 1  # type: ignore[arg-type]
+
+
+async def test_search_returns_chunk_ids_without_payloads() -> None:
+    client = FakeClient(4)
+    index = QdrantIndex(client, "c")  # type: ignore[arg-type]  # recording fake
+
+    hits = await index.search([1.0, 0.0], principal=Principal(TENANT, DOC), limit=3)
+
+    assert hits == [VectorHit(VERSION, 0.5)]
+    ((_, kwargs),) = client.named("query_points")
+    assert kwargs["limit"] == 3
+    assert kwargs["with_payload"] is False
+
+
+async def test_delete_tenant_filters_on_the_tenant() -> None:
+    client = FakeClient(4)
+    await QdrantIndex(client, "c").delete_tenant(TENANT)  # type: ignore[arg-type]  # fake
+
+    ((_, kwargs),) = client.named("delete")
+    assert kwargs["points_selector"].filter.must[0].match.value == str(TENANT)
 
 
 @pytest.mark.integration

@@ -11,9 +11,9 @@ from docqa_core.config import ProviderSettings, Settings
 from docqa_core.providers import chunkers, embedders
 from docqa_core.qdrant_index import QdrantIndex
 from docqa_core.registry import Registry, import_plugins
+from docqa_core.search_index import EmbedderSpec, IndexTarget, resolve_index
 from docqa_workers.activities.ingest import IngestActivities, IngestDeps
 from docqa_workers.object_store import ObjectStore
-from docqa_workers.search_index import EmbedderSpec, IndexTarget, resolve_index
 from docqa_workers.versions import VersionStore
 
 BUILTIN_PROVIDER_MODULES = ("docqa_core.providers.fakes",)

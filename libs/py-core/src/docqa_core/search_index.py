@@ -1,6 +1,7 @@
 """The active search index: one embedding model plus one Qdrant collection (ADR 0006).
 
-The first worker to ingest creates the index row and marks it active. Switching to another
+The first worker to ingest (or the dev seed) creates the index row and marks it active; ai-api
+only reads it. Switching to another
 embedding model needs a reindex into a new collection, which is not built yet, so a worker
 whose embedder differs from the active index refuses to ingest instead of mixing vectors.
 """
@@ -43,6 +44,19 @@ def index_name(spec: EmbedderSpec) -> str:
     """A stable name for an index of this embedder, safe as a Qdrant collection suffix."""
     raw = f"{spec.provider}_{spec.model}_{spec.dimension}".lower()
     return _UNSAFE.sub("_", raw).strip("_")[:80]
+
+
+async def active_index(sessions: async_sessionmaker[AsyncSession]) -> IndexTarget | None:
+    """Return the active index, or ``None`` while nothing has been ingested yet."""
+    async with sessions() as session:
+        active = await session.scalar(
+            select(SearchIndex).where(SearchIndex.status == SearchIndexStatus.ACTIVE.value)
+        )
+    if active is None:
+        return None
+    return IndexTarget(
+        index_id=active.id, collection=active.qdrant_collection, dimension=active.dimension
+    )
 
 
 async def resolve_index(

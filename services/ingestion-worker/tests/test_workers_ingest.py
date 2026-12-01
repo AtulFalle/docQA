@@ -14,6 +14,7 @@ from docqa_core.config import IngestSettings
 from docqa_core.domain import Chunk
 from docqa_core.domain.errors import DocumentRejectedError, NotFoundError
 from docqa_core.providers.fakes import FakeEmbedder, ParagraphChunker
+from docqa_core.search_index import EmbedderSpec, IndexTarget
 from docqa_core.value_sets import Distance, RejectionReason, VersionStatus
 from docqa_workers.activities.ingest import (
     REJECTED,
@@ -26,7 +27,6 @@ from docqa_workers.activities.ingest import (
     Prepared,
 )
 from docqa_workers.object_store import Downloaded
-from docqa_workers.search_index import EmbedderSpec, IndexTarget
 from docqa_workers.versions import Extracted, VersionContext
 
 TENANT = uuid.uuid4()

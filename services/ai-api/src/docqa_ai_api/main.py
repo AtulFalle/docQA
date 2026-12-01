@@ -39,7 +39,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         logger = get_logger(__name__)
         app.state.settings = settings
         app.state.engine = make_engine(settings.database_url)
-        app.state.container = build_container(settings)
+        app.state.container = build_container(settings, app.state.engine)
         if settings.dev_corpus_dir is not None:
             chunks = await load_dev_corpus(app.state.container.indexer, settings.dev_corpus_dir)
             logger.info("dev_corpus.loaded", directory=str(settings.dev_corpus_dir), chunks=chunks)

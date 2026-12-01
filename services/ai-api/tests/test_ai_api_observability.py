@@ -16,7 +16,7 @@ from docqa_ai_api.dev_corpus import dev_group_id, dev_tenant_id, dev_user_id, lo
 from docqa_ai_api.observability import AnswerMetrics, AnswerObserver
 from docqa_ai_api.services.answering import AnswerDelta, Answerer, AnswerFinished
 from docqa_ai_api.services.indexing import Indexer
-from docqa_ai_api.services.retrieval import Retriever
+from docqa_ai_api.services.retrieval import Retriever, VectorSearch
 from docqa_core.config import AnsweringSettings
 from docqa_core.domain import Principal
 from docqa_core.domain.errors import ProviderTimeoutError
@@ -101,7 +101,9 @@ async def make_answerer(llm: FakeLLM | None = None) -> Answerer:
         parser=PlainTextParser(), chunker=ParagraphChunker(), embedder=embedder, vector_store=store
     )
     await load_dev_corpus(indexer, CORPUS)
-    retriever = Retriever(embedder=embedder, vector_store=store, reranker=LexicalReranker())
+    retriever = Retriever(
+        search=VectorSearch(embedder=embedder, vector_store=store), reranker=LexicalReranker()
+    )
     return Answerer(retriever=retriever, llm=llm or FakeLLM(), settings=AnsweringSettings())
 
 

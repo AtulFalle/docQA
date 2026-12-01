@@ -10,6 +10,7 @@ dependencies = [
     "httpx>=0.27",
     "opentelemetry-api>=1.27",
     "pydantic>=2.9",
+    "qdrant-client~=1.12.1",
     "starlette",              # imported directly (ASGI types); version governed by fastapi
     "sqlalchemy[asyncio]>=2.0.35",
     "uvicorn[standard]>=0.30",
