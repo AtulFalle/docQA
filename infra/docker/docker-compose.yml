@@ -27,6 +27,9 @@ x-app-env: &app-env
 services:
   postgres:
     image: postgres:16-alpine
+    # Temporal alone keeps ~60 pooled connections; ai-api, the worker and the backend need the
+    # rest under bench load (Discussion #179). The default of 100 ran out.
+    command: ['postgres', '-c', 'max_connections=200']
     environment:
       POSTGRES_USER: docqa
       POSTGRES_PASSWORD: docqa
