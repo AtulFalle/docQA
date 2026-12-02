@@ -1,0 +1,8 @@
+{
+  "goal": "G7.3",
+  "note": "Provisional: the G3.1 targets until the first CI run measures the real values.",
+  "retrieval_ms": { "p50": 100, "p95": 300 },
+  "max_regression": 0.2,
+  "scenario": "docqa-bench ci-guard defaults: 1000 one-page documents, 300 questions from one user, then 4 users for 20 s; fake models",
+  "machine": "GitHub-hosted ubuntu-latest runner (4 vCPU, 16 GB), compose stack from infra/docker/docker-compose.yml"
+}

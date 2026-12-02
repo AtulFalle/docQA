@@ -66,6 +66,8 @@ class QueryConfig:
     users: int = 50
     load_seconds: float = 60.0
     grafana: str = "http://localhost:3002"
+    salt: str = ""
+    """Added to the run id to seed the questions: a repeat in one run starts with a cold cache."""
 
 
 @dataclass(frozen=True)
@@ -143,7 +145,7 @@ def run(
 ) -> list[GoalResult]:
     """Run G3.1 alone, then G3.2 under load; record every goal and return the results."""
     corpus = store.corpus_size()
-    seed = zlib.crc32(run_id.encode())
+    seed = zlib.crc32((run_id + config.salt).encode())
     alone = sequential(new_client(), questions(config.sequential, seed=seed))
 
     def server(q: float, phase: LoadResult) -> float | None:

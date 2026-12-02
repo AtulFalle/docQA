@@ -15,7 +15,7 @@ import sys
 from collections.abc import Sequence
 from typing import Any
 
-from docqa_eval.bench import fairness, large_docs, many_docs, query_latency, spelling
+from docqa_eval.bench import ci_guard, fairness, large_docs, many_docs, query_latency, spelling
 from docqa_eval.bench.client import BackendClient, BenchError
 from docqa_eval.bench.results import GoalResult, ResultsStore
 
@@ -57,6 +57,7 @@ def _parser() -> argparse.ArgumentParser:
     typos.add_argument("--documents", type=int, default=spelling.MAX_DOCUMENTS)
     typos.add_argument("--settle", type=float, default=65, help="seconds before asking")
     typos.add_argument("--grafana", default="http://localhost:3002")
+    ci_guard.add_arguments(sub.add_parser("ci-guard", help="G7.3: CI-scale retrieval p95 guard"))
     return parser
 
 
@@ -123,6 +124,8 @@ def _scenario(args: argparse.Namespace, store: ResultsStore, run_id: str) -> lis
             grafana=args.grafana,
         )
         return query_latency.run(new_client, store, run_id, query)
+    if args.scenario == "ci-guard":
+        return ci_guard.run(new_client, store, run_id, ci_guard.from_args(args))
     if args.scenario == "spelling":
         typos = spelling.SpellingConfig(
             documents=args.documents, settle_s=args.settle, grafana=args.grafana
