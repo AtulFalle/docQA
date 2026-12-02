@@ -266,3 +266,15 @@ class Job(TimestampMixin, Base):
     admitted_at: Mapped[datetime | None] = opt_ts()
     started_at: Mapped[datetime | None] = opt_ts()
     finished_at: Mapped[datetime | None] = opt_ts()
+
+
+class TenantTerm(Base):
+    """A word of the tenant's chunks and how many chunks hold it, for spelling correction."""
+
+    __tablename__ = "tenant_terms"
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True
+    )
+    term: Mapped[str] = mapped_column(sa.String(40), primary_key=True)
+    frequency: Mapped[int] = mapped_column(server_default="0")

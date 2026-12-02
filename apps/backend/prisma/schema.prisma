@@ -50,6 +50,7 @@ model Tenant {
   citations              Citation[]
   feedback               Feedback[]
   usageDaily             UsageDaily[]
+  terms                  TenantTerm[]
 
   @@map("tenants")
 }
@@ -371,6 +372,19 @@ model Chunk {
   @@unique([tenantId, id], map: "uq_chunks_tenant_id_id")
   @@unique([tenantId, documentVersionId, ordinal], map: "uq_chunks_tenant_id_document_version_id_ordinal")
   @@map("chunks")
+}
+
+/// Words of a tenant's chunks and how many chunks hold each (approximate: a retried batch counts
+/// again). ai-api corrects question typos towards them (Discussion #179, G8); never shown.
+model TenantTerm {
+  tenantId  String @map("tenant_id") @db.Uuid
+  term      String @db.VarChar(40)
+  frequency Int    @default(0)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade, map: "fk_tenant_terms_tenant_id_tenants")
+
+  @@id([tenantId, term], map: "pk_tenant_terms")
+  @@map("tenant_terms")
 }
 
 /// Which versions are embedded in which search index. The resume point for a reindex.

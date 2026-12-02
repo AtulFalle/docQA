@@ -25,6 +25,7 @@ from docqa_ai_api.services.retrieval import (
     SearchMetrics,
     VectorSearch,
 )
+from docqa_ai_api.services.spelling import QuestionSpeller, SpellingMetrics
 from docqa_core.config import ProviderSettings, Settings
 from docqa_core.db import make_sessionmaker
 from docqa_core.domain.errors import ConfigError
@@ -92,11 +93,19 @@ def build_container(settings: Settings, engine: AsyncEngine | None = None) -> Co
     closers: list[Callable[[], Awaitable[None]]] = []
     search: CandidateSearch = VectorSearch(embedder=embedder, vector_store=vector_store)
     answer_cache: AnswerCache | None = None
+    speller: QuestionSpeller | None = None
     if settings.retrieval.mode == "hybrid":
         if engine is None:
             raise ConfigError("retrieval.mode=hybrid needs the database engine")
         search, answer_cache = _hybrid(settings, engine, embedder, closers)
-    retriever = Retriever(search=search, reranker=reranker)
+        if settings.retrieval.spelling:
+            chunks = ChunkStore(engine)
+            speller = QuestionSpeller(
+                revision=chunks.content_revision,
+                terms=chunks.terms,
+                metrics=SpellingMetrics.create(),
+            )
+    retriever = Retriever(search=search, reranker=reranker, speller=speller)
     return Container(
         llm=llm,
         embedder=embedder,

@@ -15,7 +15,7 @@ import sys
 from collections.abc import Sequence
 from typing import Any
 
-from docqa_eval.bench import fairness, large_docs, many_docs, query_latency
+from docqa_eval.bench import fairness, large_docs, many_docs, query_latency, spelling
 from docqa_eval.bench.client import BackendClient, BenchError
 from docqa_eval.bench.results import GoalResult, ResultsStore
 
@@ -53,6 +53,10 @@ def _parser() -> argparse.ArgumentParser:
     query.add_argument("--users", type=int, default=50)
     query.add_argument("--seconds", type=float, default=60)
     query.add_argument("--grafana", default="http://localhost:3002")
+    typos = sub.add_parser("spelling", help="G8: recall of questions with typos, correction time")
+    typos.add_argument("--documents", type=int, default=spelling.MAX_DOCUMENTS)
+    typos.add_argument("--settle", type=float, default=65, help="seconds before asking")
+    typos.add_argument("--grafana", default="http://localhost:3002")
     return parser
 
 
@@ -119,6 +123,11 @@ def _scenario(args: argparse.Namespace, store: ResultsStore, run_id: str) -> lis
             grafana=args.grafana,
         )
         return query_latency.run(new_client, store, run_id, query)
+    if args.scenario == "spelling":
+        typos = spelling.SpellingConfig(
+            documents=args.documents, settle_s=args.settle, grafana=args.grafana
+        )
+        return spelling.run(new_client, store, run_id, typos)
     client = new_client()
     try:
         return large_docs.run(

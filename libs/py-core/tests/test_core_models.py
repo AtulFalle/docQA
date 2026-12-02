@@ -25,6 +25,7 @@ EXPECTED_TABLES = {
     "usage_events",
     "usage_daily",
     "audit_log",
+    "tenant_terms",
 }
 
 

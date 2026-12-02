@@ -6,6 +6,10 @@ Two candidate searches, chosen by ``retrieval.mode``:
 - ``HybridSearch``: Qdrant vectors and Postgres full-text search, run together and fused with
   reciprocal rank fusion, then loaded from Postgres (Discussion #164, PR 6).
 
+With a ``QuestionSpeller`` (hybrid mode), the search and the reranker get the spelling-corrected
+reading, and keyword search also matches the original words, so a correct rare name the speller
+does not know is never lost (Discussion #179, G8).
+
 Both apply the tenant and principal-set filter inside the search, before ranking (ADR 0006),
 so nothing the principal may not see can reach the reranker or the model.
 """
@@ -18,6 +22,7 @@ from typing import Protocol
 from opentelemetry.metrics import Histogram
 
 from docqa_ai_api.services.chunk_store import ChunkStore
+from docqa_ai_api.services.spelling import QuestionSpeller
 from docqa_core.domain.access import Principal
 from docqa_core.domain.documents import ScoredChunk
 from docqa_core.domain.errors import ConfigError
@@ -33,8 +38,13 @@ LATENCY_BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5)
 class CandidateSearch(Protocol):
     """Returns the visible chunks that best match a question, before reranking."""
 
-    async def search(self, question: str, *, principal: Principal, limit: int) -> list[ScoredChunk]:
-        """Return up to ``limit`` visible chunks, best first."""
+    async def search(
+        self, question: str, *, principal: Principal, limit: int, keywords: str = ""
+    ) -> list[ScoredChunk]:
+        """Return up to ``limit`` visible chunks, best first.
+
+        ``keywords`` is more text whose words keyword search also matches, if it has any.
+        """
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,15 +53,22 @@ class Retriever:
 
     search: CandidateSearch
     reranker: Reranker
+    speller: QuestionSpeller | None = None
 
     async def retrieve(
         self, question: str, *, principal: Principal, candidates: int, top_k: int
     ) -> list[ScoredChunk]:
         """Return up to ``top_k`` chunks, most relevant first."""
-        hits = await self.search.search(question, principal=principal, limit=candidates)
+        reading = question
+        if self.speller is not None:
+            reading = await self.speller.correct(question, principal=principal)
+        original = question if reading != question else ""
+        hits = await self.search.search(
+            reading, principal=principal, limit=candidates, keywords=original
+        )
         if not hits:
             return []
-        return await self.reranker.rerank(question, hits, limit=top_k)
+        return await self.reranker.rerank(reading, hits, limit=top_k)
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,7 +78,14 @@ class VectorSearch:
     embedder: Embedder
     vector_store: VectorStore
 
-    async def search(self, question: str, *, principal: Principal, limit: int) -> list[ScoredChunk]:
+    async def search(
+        self,
+        question: str,
+        *,
+        principal: Principal,
+        limit: int,
+        keywords: str = "",  # noqa: ARG002 - CandidateSearch protocol; no keyword search here
+    ) -> list[ScoredChunk]:
         """Return up to ``limit`` visible chunks, most similar first."""
         query = await self.embedder.embed_query(question)
         return await self.vector_store.search(query, principal=principal, limit=limit)
@@ -116,14 +140,20 @@ class HybridSearch:
     metrics: SearchMetrics
     _index: QdrantIndex | None = field(default=None, init=False)
 
-    async def search(self, question: str, *, principal: Principal, limit: int) -> list[ScoredChunk]:
-        """Return up to ``limit`` visible chunks, best fused rank first."""
+    async def search(
+        self, question: str, *, principal: Principal, limit: int, keywords: str = ""
+    ) -> list[ScoredChunk]:
+        """Return up to ``limit`` visible chunks, best fused rank first.
+
+        Keyword search matches the words of ``question`` and of ``keywords``.
+        """
         index = await self._current_index()
         if index is None:  # nothing ingested yet
             return []
         query = await self._timed("embed", self.embedder.embed_query(question))
+        text = f"{question} {keywords}" if keywords else question
         hits = await self._timed(
-            "qdrant", index.hybrid_search(query, question, principal=principal, limit=limit)
+            "qdrant", index.hybrid_search(query, text, principal=principal, limit=limit)
         )
         loaded = await self._timed(
             "load", self.chunks.load([hit.chunk_id for hit in hits], principal=principal)

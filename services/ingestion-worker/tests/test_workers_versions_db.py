@@ -142,7 +142,12 @@ async def test_a_version_moves_from_pending_to_ready_through_the_worker_sql() ->
                 text("SELECT status, rejection_reason FROM document_versions WHERE id = :v"),
                 {"v": second},
             ).one()
+            terms = db.execute(
+                text("SELECT term, frequency FROM tenant_terms WHERE tenant_id = :t"),
+                {"t": tenant},
+            ).all()
         check.dispose()
+        assert dict(terms) == {"chunk": 8}  # 4 chunks, saved twice; "0".."3" are not words
         assert rows == 3  # the chunk past the final count was dropped
         assert tuple(state) == ("ready", True, 3)
         assert tuple(rejected) == ("rejected", "duplicate")

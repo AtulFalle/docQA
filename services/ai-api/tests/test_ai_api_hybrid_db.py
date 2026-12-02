@@ -114,3 +114,24 @@ def test_another_tenant_retrieves_nothing() -> None:
     stranger = Principal(tenant_id=uuid.uuid4(), user_id=uuid.uuid4(), role=UserRole.ADMIN)
 
     assert documents_found("annual leave", stranger) == set()
+
+
+def test_questions_are_corrected_towards_the_tenant_terms() -> None:
+    async def correct(question: str) -> str:
+        settings = hybrid_settings()
+        engine = make_engine(settings.database_url)
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("INSERT INTO tenant_terms (tenant_id, term, frequency) VALUES (:t, :w, 2)"),
+                {"t": dev_tenant_id(TENANT), "w": "kulkarni"},
+            )
+        container = build_container(settings, engine)
+        try:
+            speller = container.retriever.speller
+            assert speller is not None
+            return await speller.correct(question, principal=dev_principal("u_hr_1"))
+        finally:
+            await container.aclose()
+            await engine.dispose()
+
+    assert asyncio.run(correct("anual leave for kulkarnii")) == "annual leave for kulkarni"
