@@ -6,22 +6,23 @@ on a fresh worker downloads it again. Every step is safe to run twice.
 
 ``prepare``: stream the file from quarantine while hashing it, check size, hash, real type and
 page count, promote it to ``raw/`` and mark the version processing.
-``index_batch``: read 50 pages, chunk, embed, upsert chunks in Postgres and points in Qdrant,
+``index_batch``: read 50 pages, chunk, screen the chunks for prompt injection (high-risk
+chunks are flagged and never retrieved), embed, upsert chunks in Postgres and points in Qdrant,
 record progress.
 ``finalize``: drop leftovers past the last chunk, mark the version ready and current.
 """
 
 import contextlib
 import uuid
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from docqa_core.config import IngestSettings
-from docqa_core.domain.documents import Document, Heading
+from docqa_core.domain.documents import Chunk, Document, Heading, ParsedPage
 from docqa_core.domain.errors import (
     ConfigError,
     DocumentRejectedError,
@@ -32,12 +33,19 @@ from docqa_core.ingestion import detect_media_type, embedding_text, open_pages
 from docqa_core.logging import get_logger
 from docqa_core.providers import Chunker, Embedder
 from docqa_core.qdrant_index import QdrantIndex
+from docqa_core.screening import Risk, screen_chunk
 from docqa_core.search_index import EmbedderSpec, IndexTarget
+from docqa_core.telemetry import get_meter
 from docqa_core.value_sets import Distance, RejectionReason
 from docqa_workers.object_store import ObjectStore
 from docqa_workers.versions import Extracted, VersionContext, VersionStore
 
 log = get_logger(__name__)
+_flagged_chunks = get_meter("docqa.workers").create_counter(
+    "docqa.ingest.chunks.flagged",
+    unit="{chunk}",
+    description="Chunks rated high injection risk at ingest and excluded from retrieval.",
+)
 
 REJECTED = "DocumentRejected"
 """ApplicationError type for a rejection; its first detail is the RejectionReason."""
@@ -230,10 +238,11 @@ class IngestActivities:
             document, pages, first_ordinal=batch.first_ordinal, headings=tuple(batch.headings)
         )
         self._check_chunks(ctx, chunked.next_ordinal)
-        vectors = await deps.embedder.embed_documents([embedding_text(c) for c in chunked.chunks])
+        chunks = _screened(chunked.chunks, pages) if deps.settings.screen_chunks else chunked.chunks
+        vectors = await deps.embedder.embed_documents([embedding_text(c) for c in chunks])
         activity.heartbeat(batch.last_page)
-        await deps.versions.save_chunks(ctx, chunked.chunks, deps.chunker.version)
-        await (await self._qdrant()).upsert(chunked.chunks, vectors)
+        await deps.versions.save_chunks(ctx, chunks, deps.chunker.version)
+        await (await self._qdrant()).upsert(chunks, vectors)
         await deps.versions.progress(
             ctx,
             uuid.UUID(batch.params.job_id),
@@ -311,6 +320,23 @@ def _check_file(ctx: VersionContext, size_bytes: int, sha256: str) -> None:
         raise DocumentRejectedError(
             RejectionReason.HASH_MISMATCH, "the file's SHA-256 differs from the declared one"
         )
+
+
+def _screened(chunks: Sequence[Chunk], pages: Sequence[ParsedPage]) -> tuple[Chunk, ...]:
+    """The chunks, with those rated high injection risk flagged (L3); logs rule ids, no text."""
+    hidden = {page.number for page in pages if page.hidden_text}
+    return tuple(_screen(chunk, hidden) for chunk in chunks)
+
+
+def _screen(chunk: Chunk, hidden_pages: set[int]) -> Chunk:
+    first = chunk.page_start or 0  # pages are numbered from 1, so 0 is never hidden
+    invisible = not hidden_pages.isdisjoint(range(first, (chunk.page_end or first) + 1))
+    screening = screen_chunk(chunk.text, invisible=invisible)
+    if screening.risk is not Risk.HIGH:
+        return chunk
+    log.warning("ingest.chunk_flagged", ordinal=chunk.ordinal, rules=list(screening.rules))
+    _flagged_chunks.add(1)
+    return replace(chunk, flagged=True)
 
 
 def _ids(params: IngestInput) -> tuple[uuid.UUID, uuid.UUID]:

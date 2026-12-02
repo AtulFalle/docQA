@@ -126,6 +126,9 @@ class IngestSettings(BaseModel):
     cache_dir: Path = Path(gettempdir()) / "docqa-ingest"
     # Collection name prefix in Qdrant; the rest is derived from the embedder.
     collection_prefix: str = Field(default="chunks", pattern=r"^[a-z][a-z0-9_]{0,30}$")
+    # Screen every chunk for prompt injection (Discussion #179, G6 L3). Off only to measure
+    # its cost (DOCQA_INGEST__SCREEN_CHUNKS=false).
+    screen_chunks: bool = True
 
 
 class LangfuseSettings(BaseModel):

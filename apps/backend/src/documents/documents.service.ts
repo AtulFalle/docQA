@@ -31,6 +31,7 @@ const VERSION_FIELDS = {
     declaredMime: true,
     detectedMime: true,
     pageCount: true,
+    injectionRiskScore: true,
 } satisfies Prisma.DocumentVersionSelect;
 
 const JOB_FIELDS = {
@@ -93,8 +94,7 @@ export class DocumentsService {
                 const items = page.flatMap((d) => {
                     const version = d.versions[0];
                     if (!version) return [];
-                    const summary = toSummary(d, version, jobs.get(version.id));
-                    return [{ ...summary, canManageAccess: managed.has(d.id) }];
+                    return [toSummary(d, version, jobs.get(version.id), managed.has(d.id))];
                 });
                 const last = page.at(-1);
                 return documents.length > limit && last
@@ -195,9 +195,12 @@ function toSummary(
     document: { id: string; title: string; createdAt: Date },
     version: VersionRow,
     job: JobRow | undefined,
+    canManageAccess: boolean,
 ): DocumentSummary {
     const rejection = oneOf(REJECTION_REASONS, version.rejectionReason);
     const mimeType = version.detectedMime ?? version.declaredMime;
+    // Only managers see how much of a document injection screening excluded.
+    const risk = canManageAccess ? version.injectionRiskScore : null;
     return {
         id: document.id,
         title: document.title,
@@ -208,6 +211,8 @@ function toSummary(
         ...(mimeType ? { mimeType } : {}),
         ...(version.pageCount === null ? {} : { pageCount: version.pageCount }),
         ...(job ? { job: toJobProgress(job) } : {}),
+        canManageAccess,
+        ...(risk ? { injectionRiskScore: risk } : {}),
     };
 }
 

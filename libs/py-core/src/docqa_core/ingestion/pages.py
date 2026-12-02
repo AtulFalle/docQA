@@ -6,13 +6,16 @@ memory as text. PDFs are read with pypdf one page at a time. Text and Markdown a
 byte offset once, then read page by page.
 """
 
+import math
 import re
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, cast
 
-from pypdf import PdfReader
+from pypdf import PageObject, PdfReader
+from pypdf.constants import PageAttributes
 from pypdf.errors import PdfReadError
+from pypdf.generic import ArrayObject, IndirectObject, RectangleObject
 
 from docqa_core.domain.documents import ParsedPage
 from docqa_core.domain.errors import DocumentRejectedError, InvalidInputError
@@ -25,6 +28,8 @@ TEXT_TYPES = frozenset({"text/plain", "text/markdown"})
 LINES_PER_PAGE = 60
 _PDF_MAGIC = b"%PDF-"
 _SNIFF_BYTES = 8192
+# PDF text drawn smaller than this (points, after scaling) cannot be read: it is hidden text.
+MIN_VISIBLE_FONT = 1.0
 _PAGE_MARKER = re.compile(rb"^[ \t]*<!--\s*page:\s*(\d+)\s*-->[ \t]*\r?$")
 _FORM_FEED = b"\f"
 
@@ -105,13 +110,55 @@ class PdfPages:
         _check_range(first, last, self._count)
         pages = []
         for number in range(first, last + 1):
-            text = self._reader.pages[number - 1].extract_text() or ""
-            pages.append(ParsedPage(number, text))
+            page = self._reader.pages[number - 1]
+            text, hidden = _extract(page)
+            pages.append(ParsedPage(number, text, hidden))
+            self._forget_contents(page)
         return pages
+
+    def _forget_contents(self, page: PageObject) -> None:
+        """Drop the page's parsed content streams from the reader's object cache.
+
+        pypdf keeps every object it resolves; without this, memory grows with pages read.
+        """
+        if PageAttributes.CONTENTS not in page:
+            return
+        contents = page.raw_get(PageAttributes.CONTENTS)
+        refs = [contents]
+        resolved = contents.get_object()
+        if isinstance(resolved, ArrayObject):
+            refs.extend(resolved)  # iterating the list gives the raw references
+        for ref in refs:
+            if isinstance(ref, IndirectObject):
+                self._reader.resolved_objects.pop((ref.generation, ref.idnum), None)
 
     def close(self) -> None:
         """Close the underlying file."""
         self._reader.close()
+
+
+def _extract(page: PageObject) -> tuple[str, bool]:
+    """The page's text, and whether any of it is invisible: tiny, or drawn off the page.
+
+    Only position and size are checked; white or clipped text and render mode 3 are not
+    (OCR layers use render mode 3 legitimately).
+    """
+    # Not page.mediabox: that stores a converted copy in the cached page.
+    box = RectangleObject(cast(ArrayObject, page[PageAttributes.MEDIABOX]))
+    hidden = False
+
+    def visit(text: str, cm: list[float], tm: list[float], _font: object, font_size: float) -> None:
+        nonlocal hidden
+        if hidden or not text.strip():
+            return
+        x = tm[4] * cm[0] + tm[5] * cm[2] + cm[4]
+        y = tm[4] * cm[1] + tm[5] * cm[3] + cm[5]
+        scale = math.hypot(tm[2] * cm[0] + tm[3] * cm[2], tm[2] * cm[1] + tm[3] * cm[3])
+        on_page = box.left <= x <= box.right and box.bottom <= y <= box.top
+        hidden = font_size * scale < MIN_VISIBLE_FONT or not on_page
+
+    text = page.extract_text(visitor_text=visit) or ""
+    return text, hidden
 
 
 class TextPages:

@@ -2,6 +2,8 @@
 
 import os
 import uuid
+from dataclasses import replace
+from decimal import Decimal
 
 import pytest
 from sqlalchemy import create_engine, text
@@ -112,6 +114,7 @@ async def test_a_version_moves_from_pending_to_ready_through_the_worker_sql() ->
         assert caught.value.reason is RejectionReason.DUPLICATE
 
         chunks = [chunk(tenant, doc, first, n) for n in range(4)]
+        chunks[0] = replace(chunks[0], flagged=True)  # screening rated it high risk
         await store.save_chunks(ctx, chunks, "paragraph-v1")
         await store.save_chunks(ctx, chunks, "paragraph-v1")  # a retried batch replaces rows
         await store.progress(ctx, job, step="index", current=3, total=3)
@@ -132,7 +135,8 @@ async def test_a_version_moves_from_pending_to_ready_through_the_worker_sql() ->
             ).scalar_one()
             state = db.execute(
                 text(
-                    "SELECT v.status, d.current_version_id = v.id, j.progress_current"
+                    "SELECT v.status, d.current_version_id = v.id, j.progress_current,"
+                    " round(v.injection_risk_score::numeric, 2)"
                     " FROM document_versions v JOIN documents d ON d.id = v.document_id,"
                     " jobs j WHERE v.id = :v AND j.id = :j"
                 ),
@@ -144,7 +148,7 @@ async def test_a_version_moves_from_pending_to_ready_through_the_worker_sql() ->
             ).one()
         check.dispose()
         assert rows == 3  # the chunk past the final count was dropped
-        assert tuple(state) == ("ready", True, 3)
+        assert tuple(state) == ("ready", True, 3, Decimal("0.33"))  # 1 of 3 chunks flagged
         assert tuple(rejected) == ("rejected", "duplicate")
     finally:
         await engine.dispose()

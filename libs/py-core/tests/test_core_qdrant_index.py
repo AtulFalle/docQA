@@ -2,6 +2,7 @@
 
 import os
 import uuid
+from dataclasses import replace
 
 import pytest
 from qdrant_client import AsyncQdrantClient, models
@@ -78,6 +79,7 @@ def test_payload_holds_filter_fields_but_no_text() -> None:
         "page_start": 1,
         "page_end": 1,
         "acl_principals": ["t", "u:1"],
+        "flagged": False,
     }
 
 
@@ -97,6 +99,7 @@ async def test_a_missing_collection_is_created_with_keyword_and_ordinal_indexes(
         "document_version_id",
         "acl_principals",
         "ordinal",
+        "flagged",
     ]
 
 
@@ -159,6 +162,14 @@ def test_tenant_admins_are_filtered_by_tenant_only() -> None:
     admin = Principal(tenant_id=TENANT, user_id=DOC, role=UserRole.ADMIN)
 
     assert len(visibility_filter(admin).must) == 1  # type: ignore[arg-type]
+
+
+def test_flagged_chunks_are_left_out_for_everyone() -> None:
+    admin = Principal(tenant_id=TENANT, user_id=DOC, role=UserRole.ADMIN)
+
+    (flagged,) = visibility_filter(admin).must_not  # type: ignore[misc]
+
+    assert (flagged.key, flagged.match.value) == ("flagged", True)  # type: ignore[union-attr]
 
 
 async def test_hybrid_search_fuses_dense_and_keyword_candidates_under_the_filter() -> None:
@@ -268,6 +279,13 @@ async def test_qdrant_index_against_a_real_server() -> None:
         assert len(hits.points) == 2
         assert hits.points[0].payload is not None
         assert "text" not in hits.points[0].payload
+
+        # A chunk screening flagged is never retrieved; the benign ones still are.
+        await index.upsert([replace(chunk(2), flagged=True)], [[1.0, 2.0, 0.0, 1.0]])
+        fused = await index.hybrid_search(
+            [1.0, 0.0, 0.0, 1.0], "chunk 2", principal=Principal(TENANT, DOC), limit=4
+        )
+        assert {h.chunk_id for h in fused} == {chunk(n).id for n in (0, 1, 3)}
 
         await index.delete_version(tenant_id=TENANT, document_version_id=VERSION)
         assert await index.count_version(tenant_id=TENANT, document_version_id=VERSION) == 0

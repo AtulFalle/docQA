@@ -54,6 +54,8 @@ export interface DocumentSummary {
     job?: JobProgress;
     /** True when you may change who can access it (tenant admin, or an `admin` grant). */
     canManageAccess?: boolean;
+    /** Share (0-1) of the newest version's chunks excluded from answers as likely prompt injection. Sent only to those who may manage the document, and only when above 0. */
+    injectionRiskScore?: number;
 }
 
 /** `GET /api/v1/documents` query. */
