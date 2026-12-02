@@ -51,7 +51,7 @@ def test_query_answers_with_a_citation_to_the_leave_policy(client: TestClient) -
     assert r.status_code == 200
     body = r.json()
     assert body["abstained"] is False
-    assert body["prompt_version"] == "answer_v1"
+    assert body["prompt_version"] == "answer_v2"
     assert body["model"] == "fake-llm"
     [citation] = body["citations"]
     assert citation["ordinal"] == 1

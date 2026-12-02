@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from docqa_eval.bench import cli, many_docs, prometheus, query_latency, spelling
+from docqa_eval.bench import cli, fairness, many_docs, prometheus, query_latency
 from docqa_eval.bench.client import Answer, JobOutcome, Upload
 from docqa_eval.bench.results import GoalResult
 
@@ -42,6 +43,12 @@ class FakeStore:
         self.limits = limits
         return "tenant-1"
 
+    def ensure_dev_tenant(self, slug: str, subject: str) -> str:
+        return "tenant-2"
+
+    def unfinished_jobs(self, tenant_id: str) -> int:
+        return 7
+
     def corpus_size(self) -> dict[str, int]:
         return {"documents": 10, "chunks": 800}
 
@@ -73,6 +80,31 @@ def test_many_docs_raises_limits_uploads_everything_and_records_two_goals() -> N
     assert results[1].status == "pass"
     assert results[0].details["documents"] == 10
     assert store.limits["max_documents"] == 1_000_000
+
+
+@pytest.mark.parametrize(("status", "goal_status"), [("succeeded", "pass"), ("failed", "error")])
+def test_fairness_times_the_other_tenants_job_behind_the_backlog(
+    status: str, goal_status: str
+) -> None:
+    store = FakeStore()
+    clients: list[FakeClient] = []
+
+    def client_as(user: str) -> FakeClient:
+        clients.append(FakeClient(status if user == fairness.OTHER_USER else "succeeded"))
+        return clients[-1]
+
+    results = fairness.run(
+        client_as,  # type: ignore[arg-type]  # structural fake
+        store,  # type: ignore[arg-type]
+        "run-1",
+        fairness.FairnessConfig(backlog=5, uploaders=2),
+    )
+
+    assert [(r.goal, r.status) for r in results] == [("G2.3", goal_status)]
+    assert results[0].details["tenant_a_unfinished_at_b_upload"] == 7
+    assert results[0].details["tenant_a_failed"] == 0
+    assert sum(c.uploads for c in clients) == 6
+    assert store.recorded == results
 
 
 def test_query_latency_records_four_goals(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -167,6 +199,7 @@ def test_retrieval_quantile_reads_prometheus_through_grafana(
         (["many-docs", "--count", "2"], "many_docs"),
         (["query-latency", "--users", "2"], "query_latency"),
         (["spelling", "--documents", "2"], "spelling"),
+        (["fairness", "--backlog", "2"], "fairness"),
     ],
 )
 def test_cli_dispatches_each_scenario(
@@ -243,6 +276,14 @@ def test_results_store_reads_corpus_size_and_raises_tenant_limits() -> None:
     conn = FakeConn(("tenant-1",))
     assert ResultsStore(conn).raise_tenant_limits("u", {"max_documents": 5}) == "tenant-1"  # type: ignore[arg-type]
     assert "ON CONFLICT (tenant_id) DO UPDATE SET max_documents" in conn.sql[-1]
+
+    conn = FakeConn(("tenant-2",))
+    assert ResultsStore(conn).ensure_dev_tenant("b", "u_b") == "tenant-2"  # type: ignore[arg-type]
+    assert "ON CONFLICT (tenant_id, idp_issuer, external_subject)" in conn.sql[-1]
+    assert ResultsStore(FakeConn((4,))).unfinished_jobs("tenant-1") == 4  # type: ignore[arg-type]
+    assert ResultsStore(FakeConn(None)).unfinished_jobs("tenant-1") == 0  # type: ignore[arg-type]
+    with pytest.raises(RuntimeError, match="no id"):
+        ResultsStore(FakeConn(None)).ensure_dev_tenant("b", "u_b")  # type: ignore[arg-type]
 
     with pytest.raises(RuntimeError, match="seed"):
         ResultsStore(FakeConn(None)).raise_tenant_limits("u", {"max_documents": 5})  # type: ignore[arg-type]

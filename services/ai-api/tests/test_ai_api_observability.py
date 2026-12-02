@@ -160,7 +160,7 @@ async def test_the_langfuse_trace_has_ids_and_numbers_but_no_text_by_default(
     assert retrieval["output"][0]["chunk_id"]
     assert generation["model"] == "fake-llm"
     assert generation["usage"]["total"] > 0
-    assert generation["version"] == "answer_v1"
+    assert generation["version"] == "answer_v2"
     everything = str(signals.sink.events)
     assert QUESTION not in everything
     assert "input" not in trace

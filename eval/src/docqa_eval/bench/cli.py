@@ -16,6 +16,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from docqa_eval.bench import large_docs, many_docs, query_latency, spelling
+from docqa_eval.bench import fairness, large_docs, many_docs, query_latency
 from docqa_eval.bench.client import BackendClient, BenchError
 from docqa_eval.bench.results import GoalResult, ResultsStore
 
@@ -44,6 +45,10 @@ def _parser() -> argparse.ArgumentParser:
     many.add_argument("--pages", type=int, default=5, help="pages per document")
     many.add_argument("--uploaders", type=int, default=8)
     many.add_argument("--timeout", type=float, default=3600, help="seconds per job")
+    fair = sub.add_parser("fairness", help="G2.3: another tenant's job behind one's backlog")
+    fair.add_argument("--backlog", type=int, default=2000, help="tenant A's documents")
+    fair.add_argument("--uploaders", type=int, default=8)
+    fair.add_argument("--timeout", type=float, default=3600, help="seconds per job")
     query = sub.add_parser("query-latency", help="G3: retrieval latency alone and under load")
     query.add_argument("--sequential", type=int, default=200)
     query.add_argument("--users", type=int, default=50)
@@ -99,6 +104,18 @@ def _scenario(args: argparse.Namespace, store: ResultsStore, run_id: str) -> lis
             dev_user=args.dev_user,
         )
         return many_docs.run(new_client, store, run_id, config)
+    if args.scenario == "fairness":
+        return fairness.run(
+            lambda user: BackendClient(args.backend, dev_user=user),
+            store,
+            run_id,
+            fairness.FairnessConfig(
+                backlog=args.backlog,
+                uploaders=args.uploaders,
+                timeout_s=args.timeout,
+                dev_user=args.dev_user,
+            ),
+        )
     if args.scenario == "query-latency":
         query = query_latency.QueryConfig(
             sequential=args.sequential,
