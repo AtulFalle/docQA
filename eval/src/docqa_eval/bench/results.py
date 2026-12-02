@@ -13,6 +13,8 @@ from typing import Any, Literal
 import psycopg
 
 TargetOp = Literal["<=", ">=", "=="]
+# Issuer of AUTH_MODE=dev users (apps/backend/src/auth/dev-users.service.ts DEV_ISSUER).
+DEV_ISSUER = "docqa-dev"
 
 
 @dataclass(frozen=True)
@@ -130,6 +132,34 @@ class ResultsStore:
             (row[0], *limits.values()),
         )
         return str(row[0])
+
+    def ensure_dev_tenant(self, slug: str, subject: str) -> str:
+        """Bench setup: create a second tenant with one ``AUTH_MODE=dev`` user; return its id.
+
+        The seed creates one tenant; scenarios that compare tenants need another. The user
+        matches the backend's dev lookup (issuer ``docqa-dev``, ``external_subject``).
+        """
+        row = self._conn.execute(
+            "INSERT INTO tenants (slug, name) VALUES (%s, %s)"
+            " ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name RETURNING id",
+            (slug, slug),
+        ).fetchone()
+        if row is None:
+            raise RuntimeError(f"tenant {slug!r} upsert returned no id")
+        self._conn.execute(
+            "INSERT INTO users (tenant_id, idp_issuer, external_subject, display_name)"
+            " VALUES (%s, %s, %s, %s)"
+            " ON CONFLICT (tenant_id, idp_issuer, external_subject) DO NOTHING",
+            (row[0], DEV_ISSUER, subject, subject),
+        )
+        return str(row[0])
+
+    def unfinished_jobs(self, tenant_id: str) -> int:
+        """Jobs of the tenant that have not finished yet (queued, admitted or running)."""
+        row = self._conn.execute(
+            "SELECT count(*) FROM jobs WHERE tenant_id = %s AND finished_at IS NULL", (tenant_id,)
+        ).fetchone()
+        return int(row[0]) if row is not None else 0
 
     def finish_run(self, run_id: str) -> None:
         """Mark the run finished."""
