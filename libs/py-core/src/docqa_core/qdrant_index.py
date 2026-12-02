@@ -122,6 +122,11 @@ class QdrantIndex:
                     vectors_config={"": models.VectorParamsDiff(on_disk=True)},
                     quantization_config=_INT8,
                 )
+            if FLAGGED not in (info.payload_schema or {}):
+                # Every search filters on it; unindexed, Qdrant reads each candidate's payload.
+                await self._client.create_payload_index(
+                    self.collection, FLAGGED, field_schema=models.PayloadSchemaType.BOOL
+                )
             return
         await self._client.create_collection(
             self.collection,

@@ -38,11 +38,17 @@ class FakeClient:
     """Records calls like AsyncQdrantClient, holding one collection's size."""
 
     def __init__(
-        self, existing_size: int | None = None, *, sparse: bool = True, quantized: bool = True
+        self,
+        existing_size: int | None = None,
+        *,
+        sparse: bool = True,
+        quantized: bool = True,
+        flagged_index: bool = True,
     ) -> None:
         self.existing_size = existing_size
         self.sparse = sparse
         self.quantized = quantized
+        self.flagged_index = flagged_index
         self.calls: list[tuple[str, tuple, dict]] = []
 
     def __getattr__(self, name: str):
@@ -59,7 +65,8 @@ class FakeClient:
                 )
                 quantization = "int8" if self.quantized else None
                 config = type("C", (), {"params": params, "quantization_config": quantization})()
-                return type("Info", (), {"config": config})()
+                schema = {"flagged": "bool"} if self.flagged_index else {}
+                return type("Info", (), {"config": config, "payload_schema": schema})()
             if name == "count":
                 return models.CountResult(count=7)
             if name == "query_points":
@@ -128,6 +135,17 @@ async def test_an_unquantized_collection_is_quantized_in_place_once() -> None:
     assert kwargs["vectors_config"][""].on_disk is True
     assert kwargs["quantization_config"].scalar.always_ram is True
     assert done.named("update_collection") == []
+
+
+async def test_an_existing_collection_gets_the_flagged_index_once() -> None:
+    old, done = FakeClient(64, flagged_index=False), FakeClient(64)
+    for client in (old, done):
+        await QdrantIndex(client, "c").ensure_collection(dimension=64, distance=Distance.COSINE)  # type: ignore[arg-type]  # fake
+
+    ((args, kwargs),) = old.named("create_payload_index")
+    assert args[1] == "flagged"
+    assert kwargs["field_schema"] == models.PayloadSchemaType.BOOL
+    assert done.named("create_payload_index") == []
 
 
 async def test_a_collection_from_before_hybrid_search_must_be_reindexed() -> None:
