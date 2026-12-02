@@ -1,11 +1,12 @@
 """many-docs and query-latency scenarios against fakes."""
 
+import random
 from typing import Any
 
 import httpx
 import pytest
 
-from docqa_eval.bench import cli, many_docs, prometheus, query_latency
+from docqa_eval.bench import cli, many_docs, prometheus, query_latency, spelling
 from docqa_eval.bench.client import Answer, JobOutcome, Upload
 from docqa_eval.bench.results import GoalResult
 
@@ -108,6 +109,40 @@ def test_query_latency_asks_new_questions_each_run(monkeypatch: pytest.MonkeyPat
     assert asked[0] != asked[1]
 
 
+def test_typos_keep_the_first_letter_and_change_each_question() -> None:
+    rng = random.Random(1)
+    for word in spelling.TOPICS:
+        misspelt = spelling.typo(word, rng)
+        assert misspelt != word
+        assert misspelt[0] == word[0]
+    clean, misspelt = spelling.question_pair(1, rng)
+    assert clean == "What do the rules say about sabbatical and whistleblower?" != misspelt
+
+
+def test_spelling_compares_typo_recall_with_clean_recall(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spelling.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(spelling, "quantile_ms", lambda *a, **k: 0.4)
+    clean = {spelling.question_pair(i, random.Random(0))[0] for i in range(4)}
+
+    class Client(FakeClient):
+        def ask(self, question: str) -> Answer:
+            found = question in clean or "depreciation" in question  # document 0 keeps it
+            return Answer(200, 0.01, 0.02, True, 0.0, ("d",) if found else ())
+
+    results = spelling.run(
+        Client,  # type: ignore[arg-type]
+        FakeStore(),  # type: ignore[arg-type]
+        "run-1",
+        spelling.SpellingConfig(documents=4),
+    )
+
+    assert [(r.goal, r.value, r.status) for r in results] == [
+        ("G8.1", 25.0, "fail"),
+        ("G8.2", 0.4, "pass"),
+    ]
+    assert results[0].details["clean_recall_pct"] == 100.0
+
+
 def test_retrieval_quantile_reads_prometheus_through_grafana(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -131,6 +166,7 @@ def test_retrieval_quantile_reads_prometheus_through_grafana(
     [
         (["many-docs", "--count", "2"], "many_docs"),
         (["query-latency", "--users", "2"], "query_latency"),
+        (["spelling", "--documents", "2"], "spelling"),
     ],
 )
 def test_cli_dispatches_each_scenario(
@@ -169,11 +205,15 @@ def test_ask_times_the_stream_and_reports_transport_errors() -> None:
 
     def sse(request: httpx.Request) -> httpx.Response:
         assert request.method == "QUERY"
-        return httpx.Response(200, text="event: query\ndata: {}\n\nevent: done\ndata: {}\n\n")
+        done = '{"citations": [{"documentId": "d1"}]}'
+        return httpx.Response(
+            200, text=f"event: query\ndata: {{}}\n\nevent: done\ndata: {done}\n\n"
+        )
 
     answer = BackendClient("http://api", transport=httpx.MockTransport(sse)).ask("q")
     assert (answer.status, answer.done) == (200, True)
     assert answer.first_event_s is not None
+    assert answer.cited == ("d1",)
 
     def reset(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadError("reset", request=request)

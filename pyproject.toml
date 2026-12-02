@@ -160,6 +160,10 @@ module = ["snowballstemmer"]   # no type hints; sparse.py wraps stemWord and ret
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
+module = ["symspellpy", "symspellpy.*"]   # no py.typed marker; spelling.py narrows what it returns
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
 module = ["yaml", "yaml.*"]   # PyYAML ships no type hints; yaml_file.py treats its output as object
 ignore_missing_imports = true
 

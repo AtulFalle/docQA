@@ -5,6 +5,7 @@ with a bearer token (``AUTH_MODE=oidc``).
 """
 
 import hashlib
+import json
 import time
 import uuid
 from collections.abc import Callable
@@ -53,6 +54,8 @@ class Answer:
     total_s: float
     done: bool
     started_at: float
+    cited: tuple[str, ...] = ()
+    """Ids of the documents the final answer cites."""
 
 
 @dataclass(frozen=True)
@@ -140,6 +143,7 @@ class BackendClient:
         started = time.perf_counter()
         first: float | None = None
         done = False
+        cited: tuple[str, ...] = ()
         headers = {"Accept": "text/event-stream", "Idempotency-Key": f"bench-{uuid.uuid4().hex}"}
         try:
             with self._api.stream(
@@ -149,10 +153,12 @@ class BackendClient:
                     if line.startswith("event:"):
                         first = first if first is not None else time.perf_counter() - started
                         done = done or line == "event: done"
+                    elif done and line.startswith("data:"):
+                        cited = _cited(line.removeprefix("data:"))
                 status = response.status_code
         except httpx.HTTPError:
             status = 0
-        return Answer(status, first, time.perf_counter() - started, done, started_at)
+        return Answer(status, first, time.perf_counter() - started, done, started_at, cited)
 
     @staticmethod
     def _json(response: httpx.Response, expected: int) -> dict[str, Any]:
@@ -163,3 +169,8 @@ class BackendClient:
             )
         body: dict[str, Any] = response.json()
         return body
+
+
+def _cited(data: str) -> tuple[str, ...]:
+    citations = json.loads(data).get("citations", [])
+    return tuple(c["documentId"] for c in citations)
