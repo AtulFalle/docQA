@@ -11,7 +11,7 @@ from qdrant_client import AsyncQdrantClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from docqa_core.config import ProviderSettings, Settings
-from docqa_core.providers import chunkers, embedders
+from docqa_core.providers import chunkers, classifiers, embedders
 from docqa_core.qdrant_index import QdrantIndex
 from docqa_core.registry import Registry, import_plugins
 from docqa_core.search_index import EmbedderSpec, IndexTarget, active_index, resolve_index
@@ -60,6 +60,7 @@ def build_ingest_activities(
             settings=settings.ingest,
             index_for=lambda target: QdrantIndex(qdrant, target.collection),
             resolve_index=resolve,
+            classifier=_create(classifiers, chosen.classifier),
         )
     )
 

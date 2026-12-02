@@ -19,6 +19,7 @@ Each step reports to an ``AnswerTrace`` (timings from ``time.perf_counter``), wh
 metrics, spans and Langfuse see an answer without this module knowing about any of them.
 """
 
+import asyncio
 import re
 import secrets
 import time
@@ -45,8 +46,8 @@ from docqa_core.domain.documents import ScoredChunk
 from docqa_core.domain.errors import InvalidInputError
 from docqa_core.domain.llm import LLMDelta, LLMRequest, LLMResponse, Message, Role, Usage
 from docqa_core.logging import get_logger
-from docqa_core.providers import LLMProvider
-from docqa_core.screening import Risk, clean_question, screen_question
+from docqa_core.providers import InjectionClassifier, LLMProvider
+from docqa_core.screening import Risk, clean_question, screen_question, with_probability
 from docqa_core.telemetry import get_tracer
 from docqa_core.tokens import estimate_tokens
 
@@ -153,12 +154,13 @@ class Answerer:
     settings: AnsweringSettings
     cache: AnswerCache | None = None
     rewriter: QuestionRewriter | None = None
+    classifier: InjectionClassifier | None = None
 
     async def answer(
         self, question: str, *, principal: Principal, trace: AnswerTrace = NO_TRACE
     ) -> Answer:
         """Answer ``question`` for ``principal`` from the documents they may read."""
-        question = screened(question)
+        question = await self._screened(question)
         key = await self.cache.key_for(principal, question) if self.cache else None
         if key and self.cache and (cached := await self.cache.get(key)):
             return cached
@@ -185,7 +187,7 @@ class Answerer:
         The deltas are the model's output without links; only ``AnswerFinished`` carries the
         checked, renumbered citations, so clients replace the streamed text with it at the end.
         """
-        question = screened(question)
+        question = await self._screened(question)
         key = await self.cache.key_for(principal, question) if self.cache else None
         if key and self.cache and (cached := await self.cache.get(key)):
             yield AnswerDelta(cached.text)
@@ -233,6 +235,20 @@ class Answerer:
         trace.retrieved(found, kept, started=started, ended=time.perf_counter())
         return kept
 
+    async def _screened(self, question: str) -> str:
+        """``screened``, then the classifier model when one is configured (L2)."""
+        question = screened(question)
+        if self.classifier is None:
+            return question
+        with _tracer.start_as_current_span("answer.classify"):
+            (probability,) = await asyncio.to_thread(self.classifier.score, [question])
+        screening = with_probability(screen_question(question), probability)
+        if screening.risk is not Risk.LOW:
+            _log.warning("question.classified", risk=screening.risk, rules=list(screening.rules))
+        if screening.risk is Risk.HIGH:
+            raise InvalidInputError(REFUSAL_TEXT)
+        return question
+
     async def _search(
         self, question: str, principal: Principal
     ) -> tuple[list[ScoredChunk], list[ScoredChunk]]:
@@ -257,7 +273,7 @@ class Answerer:
         if rewritten is None:
             return found, kept
         try:
-            rewritten = screened(rewritten)
+            rewritten = await self._screened(rewritten)
         except InvalidInputError:
             return found, kept
         found_again, kept_again = await self._search(rewritten, principal)

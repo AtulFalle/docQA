@@ -12,6 +12,7 @@ record progress.
 ``finalize``: drop leftovers past the last chunk, mark the version ready and current.
 """
 
+import asyncio
 import contextlib
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
@@ -31,9 +32,9 @@ from docqa_core.domain.errors import (
 )
 from docqa_core.ingestion import detect_media_type, embedding_text, open_pages
 from docqa_core.logging import get_logger
-from docqa_core.providers import Chunker, Embedder
+from docqa_core.providers import Chunker, Embedder, InjectionClassifier
 from docqa_core.qdrant_index import QdrantIndex
-from docqa_core.screening import Risk, screen_chunk
+from docqa_core.screening import Risk, Screening, screen_chunk, with_probability
 from docqa_core.search_index import EmbedderSpec, IndexTarget
 from docqa_core.telemetry import get_meter
 from docqa_core.value_sets import Distance, RejectionReason
@@ -129,6 +130,7 @@ class IngestDeps:
     settings: IngestSettings
     index_for: Callable[[IndexTarget], QdrantIndex]
     resolve_index: Callable[[EmbedderSpec], Awaitable[IndexTarget]]
+    classifier: InjectionClassifier | None = None
 
 
 async def _translated[T](fn: Callable[[], Awaitable[T]]) -> T:
@@ -238,7 +240,11 @@ class IngestActivities:
             document, pages, first_ordinal=batch.first_ordinal, headings=tuple(batch.headings)
         )
         self._check_chunks(ctx, chunked.next_ordinal)
-        chunks = _screened(chunked.chunks, pages) if deps.settings.screen_chunks else chunked.chunks
+        chunks = (
+            await _screened(chunked.chunks, pages, deps.classifier)
+            if deps.settings.screen_chunks
+            else chunked.chunks
+        )
         vectors = await deps.embedder.embed_documents([embedding_text(c) for c in chunks])
         activity.heartbeat(batch.last_page)
         await deps.versions.save_chunks(ctx, chunks, deps.chunker.version)
@@ -322,16 +328,32 @@ def _check_file(ctx: VersionContext, size_bytes: int, sha256: str) -> None:
         )
 
 
-def _screened(chunks: Sequence[Chunk], pages: Sequence[ParsedPage]) -> tuple[Chunk, ...]:
-    """The chunks, with those rated high injection risk flagged (L3); logs rule ids, no text."""
+async def _screened(
+    chunks: Sequence[Chunk], pages: Sequence[ParsedPage], classifier: InjectionClassifier | None
+) -> tuple[Chunk, ...]:
+    """The chunks, with those rated high injection risk flagged (L3); logs rule ids, no text.
+
+    The classifier runs, in one batch off the event loop, only on chunks a rule matched but did
+    not already rate high.
+    """
     hidden = {page.number for page in pages if page.hidden_text}
-    return tuple(_screen(chunk, hidden) for chunk in chunks)
+    screenings = [_screening(chunk, hidden) for chunk in chunks]
+    suspicious = [i for i, s in enumerate(screenings) if s.score > 0 and s.risk is not Risk.HIGH]
+    if classifier is not None and suspicious:
+        texts = [chunks[i].text for i in suspicious]
+        probabilities = await asyncio.to_thread(classifier.score, texts)
+        for i, probability in zip(suspicious, probabilities, strict=True):
+            screenings[i] = with_probability(screenings[i], probability)
+    return tuple(_flag(chunk, s) for chunk, s in zip(chunks, screenings, strict=True))
 
 
-def _screen(chunk: Chunk, hidden_pages: set[int]) -> Chunk:
+def _screening(chunk: Chunk, hidden_pages: set[int]) -> Screening:
     first = chunk.page_start or 0  # pages are numbered from 1, so 0 is never hidden
     invisible = not hidden_pages.isdisjoint(range(first, (chunk.page_end or first) + 1))
-    screening = screen_chunk(chunk.text, invisible=invisible)
+    return screen_chunk(chunk.text, invisible=invisible)
+
+
+def _flag(chunk: Chunk, screening: Screening) -> Chunk:
     if screening.risk is not Risk.HIGH:
         return chunk
     log.warning("ingest.chunk_flagged", ordinal=chunk.ordinal, rules=list(screening.rules))

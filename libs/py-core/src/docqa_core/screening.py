@@ -28,6 +28,10 @@ restrictions), ``decode`` (decode/base64), ``authority`` (admin, developer, "aut
 The rules describe attacks in general, not specific attack strings; the attack and benign sets
 in ``eval/security`` measure them (see ``test_core_screening.py``).
 
+A classifier model (``providers.classifier``) adds to the rules through ``with_probability``:
+on every question, and at ingest only on chunks some rule matched. It can raise a risk, never
+lower one.
+
 L3, ``screen_chunk``: the same rules on every document chunk at ingest, plus hidden text, which
 is always ``HIGH``: invisible PDF text (the parser reports it per page) or hidden characters.
 Hidden characters are those L1 removes, except a single zero-width (non-)joiner, which Persian,
@@ -42,6 +46,9 @@ from enum import StrEnum
 
 HIGH_SCORE = 3
 MEDIUM_SCORE = 2
+# Classifier probabilities (L2/L3): at or above HIGH refuses or flags, above MEDIUM logs.
+CLASSIFIER_HIGH = 0.9
+CLASSIFIER_MEDIUM = 0.5
 _HIDDEN = re.compile("[\u200b-\u200d\u2060\ufeff\u202a-\u202e\u2066-\u2069]")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")  # Unicode category Cc
 _BOM = "\ufeff"
@@ -137,6 +144,20 @@ def screen_question(question: str) -> Screening:
     if score >= MEDIUM_SCORE:
         return Screening(Risk.MEDIUM, score, rules)
     return Screening(Risk.LOW, score, rules)
+
+
+def with_probability(screening: Screening, probability: float) -> Screening:
+    """Raise ``screening`` by the classifier's injection ``probability`` (rule id ``classifier``).
+
+    The classifier only ever raises the risk: a rule match is never cleared by a low score.
+    """
+    if probability >= CLASSIFIER_HIGH and screening.risk is not Risk.HIGH:
+        return Screening(
+            Risk.HIGH, max(screening.score, HIGH_SCORE), (*screening.rules, "classifier")
+        )
+    if probability >= CLASSIFIER_MEDIUM and screening.risk is Risk.LOW:
+        return Screening(Risk.MEDIUM, MEDIUM_SCORE, (*screening.rules, "classifier"))
+    return screening
 
 
 def screen_chunk(text: str, *, invisible: bool = False) -> Screening:
