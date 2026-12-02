@@ -13,7 +13,7 @@ dependencies = [
     "qdrant-client~=1.12.1",
     "starlette",              # imported directly (ASGI types); version governed by fastapi
     "sqlalchemy[asyncio]>=2.0.35",
-    "uvicorn[standard]>=0.30",
+    "uvicorn[standard]>=0.55.0",
     "opentelemetry-instrumentation-fastapi>=0.48b0",
     "redis>=5.2",
 ]
