@@ -6,8 +6,7 @@ from typing import Any
 import httpx
 import pytest
 
-from docqa_eval.bench import cli, many_docs, prometheus, query_latency, spelling
-from docqa_eval.bench import cli, fairness, many_docs, prometheus, query_latency
+from docqa_eval.bench import cli, fairness, many_docs, prometheus, query_latency, spelling
 from docqa_eval.bench.client import Answer, JobOutcome, Upload
 from docqa_eval.bench.results import GoalResult
 

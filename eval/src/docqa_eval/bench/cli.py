@@ -15,8 +15,7 @@ import sys
 from collections.abc import Sequence
 from typing import Any
 
-from docqa_eval.bench import large_docs, many_docs, query_latency, spelling
-from docqa_eval.bench import fairness, large_docs, many_docs, query_latency
+from docqa_eval.bench import fairness, large_docs, many_docs, query_latency, spelling
 from docqa_eval.bench.client import BackendClient, BenchError
 from docqa_eval.bench.results import GoalResult, ResultsStore
 
