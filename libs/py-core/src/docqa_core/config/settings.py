@@ -56,6 +56,7 @@ class ProvidersSettings(BaseModel):
     reranker: ProviderSettings = Field(default_factory=ProviderSettings)
     parser: ProviderSettings = Field(default_factory=ProviderSettings)
     chunker: ProviderSettings = Field(default_factory=ProviderSettings)
+    classifier: ProviderSettings = Field(default_factory=ProviderSettings)
 
 
 class AnsweringSettings(BaseModel):

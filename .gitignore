@@ -53,3 +53,6 @@ out-tsc/
 coverage/
 test-results/
 playwright-report/
+
+# Local model files (README: Real models)
+/models/

@@ -38,6 +38,7 @@ from docqa_core.providers import (
     Reranker,
     VectorStore,
     chunkers,
+    classifiers,
     embedders,
     llms,
     parsers,
@@ -91,6 +92,7 @@ def build_container(settings: Settings, engine: AsyncEngine | None = None) -> Co
     reranker = _create(rerankers, chosen.reranker)
     parser = _create(parsers, chosen.parser)
     chunker = _create(chunkers, chosen.chunker)
+    classifier = _create(classifiers, chosen.classifier)
     closers: list[Callable[[], Awaitable[None]]] = []
     search: CandidateSearch = VectorSearch(embedder=embedder, vector_store=vector_store)
     answer_cache: AnswerCache | None = None
@@ -124,6 +126,7 @@ def build_container(settings: Settings, engine: AsyncEngine | None = None) -> Co
             settings=settings.answering,
             cache=answer_cache,
             rewriter=QuestionRewriter(llm) if settings.answering.rewrite_weak else None,
+            classifier=classifier,
         ),
         observer=AnswerObserver(
             sink=build_sink(settings.langfuse),

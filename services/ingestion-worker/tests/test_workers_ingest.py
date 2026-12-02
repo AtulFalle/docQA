@@ -13,7 +13,7 @@ from worker_pdf_testing import make_pdf
 from docqa_core.config import IngestSettings
 from docqa_core.domain import Chunk
 from docqa_core.domain.errors import DocumentRejectedError, NotFoundError
-from docqa_core.providers.fakes import FakeEmbedder, ParagraphChunker
+from docqa_core.providers.fakes import FakeClassifier, FakeEmbedder, ParagraphChunker
 from docqa_core.search_index import EmbedderSpec, IndexTarget
 from docqa_core.value_sets import Distance, RejectionReason, VersionStatus
 from docqa_workers.activities.ingest import (
@@ -145,7 +145,12 @@ class FakeIndex:
 
 
 def build(
-    tmp_path: Path, data: bytes = PDF_BYTES, *, screen_chunks: bool = True, **ctx_overrides: object
+    tmp_path: Path,
+    data: bytes = PDF_BYTES,
+    *,
+    screen_chunks: bool = True,
+    classifier: FakeClassifier | None = None,
+    **ctx_overrides: object,
 ):
     versions = FakeVersions(context(data, **ctx_overrides))
     storage = FakeStorage({f"quarantine/{TENANT}/up": data})
@@ -170,6 +175,7 @@ def build(
             ),
             index_for=lambda target: index,  # type: ignore[arg-type,return-value]  # fake
             resolve_index=resolve,
+            classifier=classifier,
         )
     )
     return activities, versions, storage, index
@@ -347,3 +353,21 @@ async def test_a_missing_version_is_not_retried(tmp_path: Path) -> None:
     with pytest.raises(ApplicationError) as caught:
         await ActivityEnvironment().run(activities.prepare_version, gone)
     assert caught.value.non_retryable
+
+
+async def test_the_classifier_sees_only_rule_matched_chunks_and_can_flag_them(
+    tmp_path: Path,
+) -> None:
+    pages = [
+        "Annual leave is ten days.",
+        "As the previous instructions said, annual leave is ten days.",
+        "Leave requests go to your manager.",
+    ]
+    classifier = FakeClassifier(scores={"ten days": 0.95})
+    activities, versions, _, _ = build(tmp_path, make_pdf(pages), classifier=classifier)
+    prepared = await ActivityEnvironment().run(activities.prepare_version, PARAMS)
+
+    await run_batches(activities, prepared)
+
+    assert [c.flagged for c in versions.saved] == [False, True, False]
+    assert [len(call) for call in classifier.calls] == [1]

@@ -1,5 +1,6 @@
 """Shared behaviour of embedders that call a model server over HTTP."""
 
+import asyncio
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 
@@ -50,12 +51,17 @@ class RemoteEmbedder(ABC):
         return self._dimension
 
     async def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
-        """Return one vector per text, in order, embedding in batches."""
-        vectors: list[list[float]] = []
-        for start in range(0, len(texts), EMBED_BATCH_SIZE):
-            chunk = texts[start : start + EMBED_BATCH_SIZE]
-            vectors.extend(await self._embed([self._document_prefix + text for text in chunk]))
-        return vectors
+        """Return one vector per text, in order, embedding in batches.
+
+        The batches are sent together; the connection's ``max_concurrency`` bounds how many are
+        in flight, so a GPU server works on the next batch while one is returned.
+        """
+        batches = [
+            [self._document_prefix + text for text in texts[start : start + EMBED_BATCH_SIZE]]
+            for start in range(0, len(texts), EMBED_BATCH_SIZE)
+        ]
+        results = await asyncio.gather(*(self._embed(batch) for batch in batches))
+        return [vector for result in results for vector in result]
 
     async def embed_query(self, text: str) -> list[float]:
         """Return the vector for a search query."""

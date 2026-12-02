@@ -2,7 +2,7 @@
 
 Production retrieval-augmented question answering over large document volumes. Users ask questions and get answers that cite the source passages, and every answer respects per-document access control.
 
-The project is in milestone M0 (foundations): repository, local infrastructure, data model, evaluation seed, observability and CI/CD. Answer generation arrives in M1.
+The project's focus is scale: very large documents and very many documents without slowing down the people asking questions, with a safe and efficient query path (screening, caching, model routing). The goals, targets and order of work are in [Discussion #179](https://github.com/AtulFalle/docQA/discussions/179).
 
 ## Architecture
 
@@ -134,9 +134,95 @@ make help       # list every target
 | RustFS API | http://localhost:9000 | S3-compatible endpoint |
 | Qdrant | http://localhost:6333 | Dashboard at `/dashboard` |
 | Grafana | http://localhost:3002 | Traces, logs and metrics from `otel-lgtm`; moved from 3000 so it does not clash with the backend |
-| Langfuse | http://localhost:3001 | LLM traces (used from M1) |
+| Langfuse | http://localhost:3001 | LLM traces |
 | Postgres | localhost:5432 | User and database `docqa` / `docqa` (local only) |
 | Redis | localhost:6379 | |
+
+## Real models and performance features
+
+Out of the box every provider is a fake, so the whole stack runs with no models. To run with real local models, or to reproduce the benchmark numbers, do the one-time setup below.
+
+### One-time setup (outside the repo)
+
+1. **Docker memory.** Give Docker Desktop 11 GB (the stack plus a large index does not fit in the default). In `%UserProfile%\.wslconfig`:
+
+   ```ini
+   [wsl2]
+   memory=11GB
+   ```
+
+   Then run `wsl --shutdown` and restart Docker Desktop.
+
+2. **Ollama** (on the host, so it uses the GPU). Install Ollama for Windows, then pull the embedder and the two LLMs:
+
+   ```powershell
+   ollama pull nomic-embed-text
+   ollama pull llama3.2:3b
+   ollama pull qwen2.5:7b
+   ```
+
+   Containers reach it at `http://host.docker.internal:11434`; processes on the host use `http://localhost:11434`.
+
+3. **Prompt-injection classifier (optional).** Download the ONNX export of [`protectai/deberta-v3-base-prompt-injection-v2`](https://huggingface.co/protectai/deberta-v3-base-prompt-injection-v2) (Apache-2.0) into `models/` at the repository root (git-ignored, mounted read-only at `/models` in the `ai-api` and `worker` containers):
+
+   ```powershell
+   uvx --from huggingface_hub hf download protectai/deberta-v3-base-prompt-injection-v2 --include "onnx/*" --local-dir models/prompt-injection
+   ```
+
+   The folder given as `model_dir` must contain `model.onnx`, `tokenizer.json` and `config.json` (here `models/prompt-injection/onnx`). Without it the classifier stays the fake (scores 0) and only the pattern rules screen questions and chunks.
+
+### Configuration
+
+Settings come from environment variables (`DOCQA_` prefix, nested with `__`, JSON for lists and objects), `.env`, or a YAML file named by `DOCQA_CONFIG_FILE` (see [config/docqa.example.yaml](config/docqa.example.yaml)). For the containers, put these in `.env`:
+
+```dotenv
+# Provider modules to load
+DOCQA_PLUGINS=["docqa_core.providers.ollama","docqa_core.providers.onnx_classifier"]
+
+# Embedder: nomic-embed-text, 768 dimensions
+DOCQA_PROVIDERS__EMBEDDER__NAME=ollama
+DOCQA_PROVIDERS__EMBEDDER__PARAMS={"model":"nomic-embed-text","dimension":768,"connection":{"base_url":"http://host.docker.internal:11434"}}
+
+# LLM routing: short, simple questions to the 3B model, the rest to the 7B, with fallback
+DOCQA_PROVIDERS__LLM__NAME=routed
+DOCQA_PROVIDERS__LLM__PARAMS={"first_token_deadline_s":3,"routes":[{"name":"small","context_tokens":8192,"max_question_words":25,"simple_only":true,"provider":{"name":"ollama","params":{"model":"llama3.2:3b","connection":{"base_url":"http://host.docker.internal:11434"}}}},{"name":"large","context_tokens":32768,"provider":{"name":"ollama","params":{"model":"qwen2.5:7b","connection":{"base_url":"http://host.docker.internal:11434"}}}}]}
+
+# Injection classifier (needs step 3 above)
+DOCQA_PROVIDERS__CLASSIFIER__NAME=onnx
+DOCQA_PROVIDERS__CLASSIFIER__PARAMS={"model_dir":"/models/prompt-injection/onnx"}
+```
+
+A single model instead of routing: `DOCQA_PROVIDERS__LLM__NAME=ollama` and `DOCQA_PROVIDERS__LLM__PARAMS={"model":"llama3.2:3b","connection":{"base_url":"http://host.docker.internal:11434"}}`. Changing the embedder model or dimension needs a re-index into a new collection.
+
+### What each feature does and how to switch it
+
+| Feature | Goal | Setting (default) | Notes |
+|---|---|---|---|
+| Hybrid search: dense vectors + BM25 keywords fused in Qdrant, ACL filter before retrieval | G2, G3 | `DOCQA_RETRIEVAL__MODE` (`memory`; `hybrid` in compose) | `memory` uses the fake in-memory store |
+| int8 scalar quantization of dense vectors (RAM), full vectors on disk | G2.1 | always on | existing collections convert once, in place |
+| Query-embedding and answer cache (Redis), keyed by access, question, model and content revision | G4 | `DOCQA_CACHE__ENABLED` (`false`; `true` in compose), `DOCQA_CACHE__ANSWER_TTL_S` (3600) | never served across users with different access or after an upload, delete or access change |
+| Spelling correction (SymSpell on tenant vocabulary + dictionary) | G8 fast path | `DOCQA_RETRIEVAL__SPELLING` (`true`) | hybrid mode only; corrections are never shown |
+| LLM rewrite when retrieval is weak, then one more search | G8 slow path | `DOCQA_ANSWERING__REWRITE_WEAK` (`false`; `true` in compose), `DOCQA_ANSWERING__WEAK_SCORE` (0.5) | counted in `docqa_retrieval_path_total` |
+| LLM routing with fallback and first-token deadline | G5 | `DOCQA_PROVIDERS__LLM__NAME=routed` (see above) | counted in `docqa_llm_routed_total` by route and outcome |
+| Context budget: lowest-ranked sources dropped to fit the window | G5.2 | `DOCQA_ANSWERING__CONTEXT_TOKENS` (8192), `DOCQA_ANSWERING__MAX_OUTPUT_TOKENS` (512) | with `routed`, the smaller of this and the largest route |
+| Question screening: L1 clean, L2 rules + classifier; high risk refused, medium logged | G6 | always on; classifier via `DOCQA_PROVIDERS__CLASSIFIER__*` | |
+| Document screening at ingest: rules, hidden text, classifier on rule-matched chunks; risky chunks flagged and never retrieved | G6 | `DOCQA_INGEST__SCREEN_CHUNKS` (`true`) | off only to measure its cost |
+| Hardened prompts and output checks (random source delimiters, links stripped, abstain on system-prompt echo) | G6 | always on | |
+| Concurrent embedding batches | G1, G2 | `max_concurrency` in the embedder's `connection` (4) | |
+
+### Benchmarks
+
+Start the stack with `--profile app` and seed it (`make seed`), then run a scenario. Results go to Postgres (`bench.runs`, `bench.results`) and appear on the Grafana **Goal board** and **Live performance** dashboards (http://localhost:3002).
+
+```powershell
+uv run docqa-bench --label local --models fake large-docs      # G1: 100- and 5,000-page PDFs
+uv run docqa-bench --label local --models fake many-docs       # G2: bulk ingest
+uv run docqa-bench --label local --models fake fairness        # G2.3
+uv run docqa-bench --label local --models fake query-latency   # G3: alone and under load
+uv run docqa-bench --label local --models fake spelling        # G8
+```
+
+Use `--models real` when the stack runs with the Ollama models, so the two kinds of run are reported apart.
 
 ## Running tests
 
@@ -170,7 +256,7 @@ uv run docqa-eval validate eval/datasets/golden_v0.jsonl --corpus eval/corpus/sa
 uv run docqa-eval stats eval/datasets/golden_v0.jsonl
 ```
 
-The `eval` package has no dependencies beyond pydantic, so this runs on a fresh checkout. Retrieval and answer metrics are added in M1.
+Performance benchmarks (`docqa-bench`) are described under [Benchmarks](#benchmarks).
 
 ## CI/CD
 

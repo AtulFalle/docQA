@@ -164,6 +164,10 @@ module = ["symspellpy", "symspellpy.*"]   # no py.typed marker; spelling.py narr
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
+module = ["onnxruntime", "onnxruntime.*"]   # no py.typed marker; onnx_classifier.py converts its output with numpy
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
 module = ["yaml", "yaml.*"]   # PyYAML ships no type hints; yaml_file.py treats its output as object
 ignore_missing_imports = true
 

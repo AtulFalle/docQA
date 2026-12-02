@@ -39,6 +39,12 @@ plugins: []
 #            provider: {name: ollama, params: {model: "llama3.2:3b"}}}
 #         - {name: large, context_tokens: 32768,
 #            provider: {name: ollama, params: {model: "qwen2.5:7b"}}}
+#
+# Prompt-injection classifier (G6, L2/L3). The fake scores 0, so only the pattern rules act.
+# For the real model, add "docqa_core.providers.onnx_classifier" to plugins, put the ONNX export
+# of protectai/deberta-v3-base-prompt-injection-v2 (model.onnx, tokenizer.json, config.json)
+# in a folder, and use
+#   classifier: {name: onnx, params: {model_dir: /models/prompt-injection}}
 providers:
   llm:
     name: fake

@@ -19,6 +19,9 @@ dependencies = [
     "pypdf==7.1.0",
     "snowballstemmer>=2.2",
     "symspellpy>=6.9",
+    "numpy>=1.26",
+    "onnxruntime>=1.19",
+    "tokenizers>=0.20",
 ]
 
 [build-system]
