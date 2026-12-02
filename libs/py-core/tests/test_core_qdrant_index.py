@@ -36,9 +36,12 @@ def chunk(ordinal: int, principals: tuple[str, ...] = ("t",)) -> Chunk:
 class FakeClient:
     """Records calls like AsyncQdrantClient, holding one collection's size."""
 
-    def __init__(self, existing_size: int | None = None, *, sparse: bool = True) -> None:
+    def __init__(
+        self, existing_size: int | None = None, *, sparse: bool = True, quantized: bool = True
+    ) -> None:
         self.existing_size = existing_size
         self.sparse = sparse
+        self.quantized = quantized
         self.calls: list[tuple[str, tuple, dict]] = []
 
     def __getattr__(self, name: str):
@@ -53,7 +56,9 @@ class FakeClient:
                     ),
                     sparse_vectors={"bm25": models.SparseVectorParams()} if self.sparse else None,
                 )
-                return type("Info", (), {"config": type("C", (), {"params": params})()})()
+                quantization = "int8" if self.quantized else None
+                config = type("C", (), {"params": params, "quantization_config": quantization})()
+                return type("Info", (), {"config": config})()
             if name == "count":
                 return models.CountResult(count=7)
             if name == "query_points":
@@ -89,6 +94,8 @@ async def test_a_missing_collection_is_created_with_keyword_and_ordinal_indexes(
 
     ((_, kwargs),) = client.named("create_collection")
     assert kwargs["vectors_config"].size == 64
+    assert kwargs["vectors_config"].on_disk is True
+    assert kwargs["quantization_config"].scalar.type == models.ScalarType.INT8
     assert kwargs["sparse_vectors_config"]["bm25"].modifier == models.Modifier.IDF
     fields = [args[1] for args, _ in client.named("create_payload_index")]
     assert fields == [
@@ -107,6 +114,17 @@ async def test_an_existing_collection_must_match_the_vector_size() -> None:
         await QdrantIndex(FakeClient(768), "c").ensure_collection(  # type: ignore[arg-type]  # fake
             dimension=64, distance=Distance.COSINE
         )
+
+
+async def test_an_unquantized_collection_is_quantized_in_place_once() -> None:
+    old, done = FakeClient(64, quantized=False), FakeClient(64)
+    for client in (old, done):
+        await QdrantIndex(client, "c").ensure_collection(dimension=64, distance=Distance.COSINE)  # type: ignore[arg-type]  # fake
+
+    ((_, kwargs),) = old.named("update_collection")
+    assert kwargs["vectors_config"][""].on_disk is True
+    assert kwargs["quantization_config"].scalar.always_ram is True
+    assert done.named("update_collection") == []
 
 
 async def test_a_collection_from_before_hybrid_search_must_be_reindexed() -> None:
