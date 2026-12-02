@@ -103,7 +103,7 @@ def test_an_answer_shows_up_with_its_citations_and_no_text(
     assert row["tenant"]
     assert row["answer_id"] == UUID(answered["answer_id"])
     assert row["model"] == "fake-llm"
-    assert row["prompt_version"] == "answer_v1"
+    assert row["prompt_version"] == "answer_v2"
     assert row["citation_count"] == len(answered["citations"]) >= 1
     assert row["abstained"] is False
     assert row["latency_ms"] == 120
