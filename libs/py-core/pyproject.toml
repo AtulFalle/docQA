@@ -15,7 +15,7 @@ dependencies = [
     "opentelemetry-api>=1.27",
     "opentelemetry-sdk>=1.27",
     "opentelemetry-exporter-otlp-proto-grpc>=1.27",
-    "qdrant-client~=1.12.1",
+    "qdrant-client~=1.20.0",
     "pypdf==7.1.0",
     "snowballstemmer>=2.2",
     "symspellpy>=6.9",

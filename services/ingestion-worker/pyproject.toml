@@ -9,7 +9,7 @@ dependencies = [
     "botocore==1.44.3",
     "docqa-core",
     "opentelemetry-api>=1.27",
-    "qdrant-client~=1.12.1",
+    "qdrant-client~=1.20.0",
     "sqlalchemy[asyncio]>=2.0.35",
     "temporalio>=1.8",
 ]
