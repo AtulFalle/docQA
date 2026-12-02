@@ -14,6 +14,7 @@ function version(id: string, status: string) {
         declaredMime: 'application/pdf',
         detectedMime: null,
         pageCount: status === 'ready' ? 12 : null,
+        injectionRiskScore: 0.25,
     };
 }
 
@@ -99,6 +100,8 @@ describe('DocumentsService', () => {
                 mimeType: 'application/pdf',
                 createdAt: '2026-11-30T09:00:00.000Z',
                 canManageAccess: true,
+                // Only managers see how much of a document screening excluded.
+                injectionRiskScore: 0.25,
             },
         ]);
     });

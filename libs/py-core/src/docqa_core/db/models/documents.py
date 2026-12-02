@@ -197,6 +197,8 @@ class Chunk(Base):
         postgresql.ARRAY(sa.Text), server_default=sa.text("ARRAY[]::text[]")
     )
     chunker_version: Mapped[str] = mapped_column(sa.String(50))
+    # High injection risk at ingest (Discussion #179, G6 L3): kept, but never retrieved.
+    flagged: Mapped[bool] = mapped_column(server_default=sa.false())
     # "metadata" is reserved on declarative classes, so the attribute is metadata_.
     metadata_: Mapped[dict[str, Any]] = mapped_column(
         "metadata", postgresql.JSONB, server_default=sa.text("'{}'::jsonb")

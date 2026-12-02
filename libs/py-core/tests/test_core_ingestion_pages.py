@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from pdf_testing import make_pdf
 from pypdf import PdfWriter
+from pypdf.generic import ArrayObject, NameObject
 
 from docqa_core.domain import Document, DocumentRejectedError
 from docqa_core.ingestion import (
@@ -88,6 +89,21 @@ def test_pdf_pages_extract_text_page_by_page(tmp_path: Path) -> None:
     assert "Beta" in pages[0].text
     assert "Alpha (one)" in source.read(1, 1)[0].text
     source.close()
+
+
+def test_pdf_pages_with_a_contents_array_or_none_are_read(tmp_path: Path) -> None:
+    writer = PdfWriter(clone_from=write(tmp_path, "one.pdf", make_pdf(["Split contents"])))
+    page = writer.pages[0]
+    page[NameObject("/Contents")] = ArrayObject([page.raw_get("/Contents")])
+    writer.add_blank_page(612, 792)
+    out = tmp_path / "two.pdf"
+    writer.write(out)
+
+    source = open_pages(out, PDF)
+    pages = source.read(1, 2)
+    source.close()
+
+    assert [(p.text, p.hidden_text) for p in pages] == [("Split contents", False), ("", False)]
 
 
 def test_encrypted_pdf_is_rejected(tmp_path: Path) -> None:

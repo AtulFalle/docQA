@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, select, text, update
+from sqlalchemy import Integer, delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -190,6 +190,7 @@ class VersionStore:
                     "page_end",
                     "section_path",
                     "chunker_version",
+                    "flagged",
                 )
             },
         )
@@ -216,7 +217,11 @@ class VersionStore:
             )
 
     async def finish(self, ctx: VersionContext, *, chunk_count: int, index_id: uuid.UUID) -> None:
-        """Drop chunks past the last ordinal, mark the version ready and make it current."""
+        """Drop chunks past the last ordinal, mark the version ready and make it current.
+
+        ``injection_risk_score`` becomes the share of the version's chunks that screening
+        flagged (0 to 1).
+        """
         now = datetime.now(UTC)
         async with self._sessions() as session, session.begin():
             await set_tenant_context(session, ctx.tenant_id)
@@ -239,7 +244,11 @@ class VersionStore:
             await session.execute(
                 update(DocumentVersion)
                 .where(DocumentVersion.id == ctx.version_id)
-                .values(status=VersionStatus.READY.value, ingested_at=now)
+                .values(
+                    status=VersionStatus.READY.value,
+                    ingested_at=now,
+                    injection_risk_score=_flagged_share(ctx.version_id),
+                )
             )
             await session.execute(
                 update(Document)
@@ -326,4 +335,14 @@ def _chunk_row(chunk: Chunk, chunker: str) -> dict[str, object]:
         "page_end": chunk.page_end,
         "section_path": list(chunk.section_path),
         "chunker_version": chunker,
+        "flagged": chunk.flagged,
     }
+
+
+def _flagged_share(version_id: uuid.UUID) -> object:
+    """The share of a version's chunks that are flagged, as a scalar subquery (NULL if none)."""
+    return (
+        select(func.avg(ChunkRow.flagged.cast(Integer)))
+        .where(ChunkRow.document_version_id == version_id)
+        .scalar_subquery()
+    )

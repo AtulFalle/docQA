@@ -27,10 +27,15 @@ class Document:
 
 @dataclass(frozen=True, slots=True)
 class ParsedPage:
-    """The text of one page, as a parser extracted it. Pages are numbered from 1."""
+    """The text of one page, as a parser extracted it. Pages are numbered from 1.
+
+    ``hidden_text`` is set when the page holds text a reader cannot see (tiny or off-page PDF
+    text), which ingest screening treats as an injection signal.
+    """
 
     number: int
     text: str
+    hidden_text: bool = False
 
     def __post_init__(self) -> None:
         """Validate the page number."""
@@ -85,6 +90,8 @@ class Chunk:
     page_end: int | None = None
     section_path: tuple[str, ...] = ()
     acl_principals: tuple[str, ...] = ()
+    # Rated high risk by ingest screening: kept in Postgres but excluded from retrieval.
+    flagged: bool = False
 
     def __post_init__(self) -> None:
         """Validate the chunk."""

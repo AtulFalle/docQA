@@ -360,6 +360,8 @@ model Chunk {
   charEnd           Int?     @map("char_end")
   sectionPath       String[] @default([]) @map("section_path")
   chunkerVersion    String   @map("chunker_version") @db.VarChar(50)
+  /// High injection risk at ingest (Discussion #179, G6 L3): kept, but never retrieved.
+  flagged           Boolean  @default(false)
   metadata          Json     @default("{}") @db.JsonB
   createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 

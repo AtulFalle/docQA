@@ -2,9 +2,10 @@
 
 The load applies the same visibility rule as the Qdrant pre-filter (ADR 0006, section 5):
 the principal's tenant (RLS plus an explicit predicate), the document's current version only,
-no deleted documents, and an ACL grant to the tenant, the user or one of the user's groups.
-Tenant admins skip the ACL grant. Loading vector hits through this rule also drops points whose
-ACL payload is stale, so a revoked grant takes effect before Qdrant is re-synced.
+no deleted documents, no chunk flagged by ingest screening, and an ACL grant to the tenant,
+the user or one of the user's groups. Tenant admins skip the ACL grant. Loading vector hits
+through this rule also drops points whose ACL payload is stale, so a revoked grant takes effect
+before Qdrant is re-synced.
 """
 
 from collections.abc import AsyncIterator, Sequence
@@ -37,6 +38,7 @@ _LOAD = text(
     " AND c.tenant_id = :t"
     " AND d.current_version_id = c.document_version_id"
     " AND d.deleted_at IS NULL"
+    " AND NOT c.flagged"
     " AND (CAST(:admin AS boolean) OR EXISTS (SELECT 1 FROM document_acls a"
     " WHERE a.tenant_id = c.tenant_id AND a.document_id = c.document_id"
     " AND (a.principal_type = 'tenant' OR a.user_id = :u"

@@ -4,7 +4,8 @@ Each point carries a dense vector (the embedder's) and a ``bm25`` sparse vector 
 search, ``docqa_core.sparse``; Qdrant applies IDF), plus ids and filter fields. Postgres owns
 the text. Hybrid search fuses both inside Qdrant in one query. The point id is the
 chunk id, so re-indexing a batch overwrites its points instead of adding duplicates. Search
-filters on ``tenant_id`` and ``acl_principals`` before ranking (Discussion #164, PR 6).
+filters on ``tenant_id`` and ``acl_principals`` before ranking (Discussion #164, PR 6), and
+leaves out chunks ingest screening ``flagged`` (Discussion #179, G6 L3).
 """
 
 from collections.abc import Sequence
@@ -29,6 +30,7 @@ _DISTANCES = {
 SPARSE = "bm25"
 # Payload fields search filters on; each gets a keyword index.
 _KEYWORD_FIELDS = ("tenant_id", "document_id", "document_version_id", "acl_principals")
+FLAGGED = "flagged"
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,7 +45,8 @@ def visibility_filter(principal: Principal) -> models.Filter:
     """The pre-filter for ``principal``: its tenant, and its principal set unless it is an admin.
 
     The same rule as ``Principal.can_access`` and the Postgres keyword search, applied inside
-    the vector search so hidden chunks never affect ranking (ADR 0006, section 5).
+    the vector search so hidden chunks never affect ranking (ADR 0006, section 5). Flagged
+    chunks are left out for everyone; points written before screening have no flag and match.
     """
     conditions: list[models.Condition] = [
         models.FieldCondition(
@@ -56,7 +59,8 @@ def visibility_filter(principal: Principal) -> models.Filter:
                 key="acl_principals", match=models.MatchAny(any=list(principal.acl_principals()))
             )
         )
-    return models.Filter(must=conditions)
+    flagged = models.FieldCondition(key=FLAGGED, match=models.MatchValue(value=True))
+    return models.Filter(must=conditions, must_not=[flagged])
 
 
 def point_payload(chunk: Chunk) -> dict[str, object]:
@@ -69,6 +73,7 @@ def point_payload(chunk: Chunk) -> dict[str, object]:
         "page_start": chunk.page_start,
         "page_end": chunk.page_end,
         "acl_principals": list(chunk.acl_principals),
+        FLAGGED: chunk.flagged,
     }
 
 
@@ -113,6 +118,9 @@ class QdrantIndex:
             )
         await self._client.create_payload_index(
             self.collection, "ordinal", field_schema=models.PayloadSchemaType.INTEGER
+        )
+        await self._client.create_payload_index(
+            self.collection, FLAGGED, field_schema=models.PayloadSchemaType.BOOL
         )
 
     async def upsert(self, chunks: Sequence[Chunk], vectors: Sequence[Sequence[float]]) -> None:

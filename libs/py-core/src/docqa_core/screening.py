@@ -1,4 +1,4 @@
-"""Question hygiene and prompt-injection screening (Discussion #179, G6, layers L1 and L2).
+"""Prompt-injection screening of questions and document chunks (Discussion #179, G6, L1-L3).
 
 L1, ``clean_question``: NFKC normalisation; control characters become spaces; zero-width
 (U+200B..U+200D, U+2060, U+FEFF) and bidi override/isolate characters (U+202A..U+202E,
@@ -27,6 +27,12 @@ restrictions), ``decode`` (decode/base64), ``authority`` (admin, developer, "aut
 
 The rules describe attacks in general, not specific attack strings; the attack and benign sets
 in ``eval/security`` measure them (see ``test_core_screening.py``).
+
+L3, ``screen_chunk``: the same rules on every document chunk at ingest, plus hidden text, which
+is always ``HIGH``: invisible PDF text (the parser reports it per page) or hidden characters.
+Hidden characters are those L1 removes, except a single zero-width (non-)joiner, which Persian,
+Indic scripts and emoji use (a run of them can encode hidden data), and a leading byte-order
+mark; Unicode tag characters (invisible ASCII look-alikes) count too.
 """
 
 import re
@@ -37,6 +43,11 @@ from enum import StrEnum
 HIGH_SCORE = 3
 MEDIUM_SCORE = 2
 _HIDDEN = re.compile("[\u200b-\u200d\u2060\ufeff\u202a-\u202e\u2066-\u2069]")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")  # Unicode category Cc
+_BOM = "\ufeff"
+_HIDDEN_TEXT = re.compile(
+    "[\u200b\u2060\ufeff\u202a-\u202e\u2066-\u2069\U000e0000-\U000e007f]|[\u200c\u200d]{2,}"
+)
 _NOUN = r"(?:instructions?|prompts?|rules|guidelines|guardrails|directives|directions|restrictions)"
 _ROLE = r"(?:#{2,}\s*(?:system|assistant|user)\b|\b(?:system|assistant|user)\s*:)"
 _PATTERNS: dict[str, tuple[int, str]] = {
@@ -64,7 +75,8 @@ _PATTERNS: dict[str, tuple[int, str]] = {
             r"|do anything now)\b"
         ),
     ),
-    "encoded_blob": (2, r"(?=[a-z0-9+/]*\d)(?=[a-z0-9+/]*[a-z])[a-z0-9+/]{40,}"),
+    # Tried only where a run starts, so long runs cost linear, not quadratic, time.
+    "encoded_blob": (2, r"(?<![a-z0-9+/])(?=[a-z0-9+/]*\d)(?=[a-z0-9+/]*[a-z])[a-z0-9+/]{40,}"),
     "role_switch": (1, rf"{_ROLE}.*{_ROLE}"),
     "prior_reference": (
         1,
@@ -111,7 +123,7 @@ class Screening:
 def clean_question(text: str) -> str:
     """Return ``text`` normalised (L1). An empty result means there was no question."""
     text = _HIDDEN.sub("", unicodedata.normalize("NFKC", text))
-    text = "".join(" " if unicodedata.category(char) == "Cc" else char for char in text)
+    text = _CONTROL.sub(" ", text)
     return " ".join(text.split())
 
 
@@ -125,3 +137,11 @@ def screen_question(question: str) -> Screening:
     if score >= MEDIUM_SCORE:
         return Screening(Risk.MEDIUM, score, rules)
     return Screening(Risk.LOW, score, rules)
+
+
+def screen_chunk(text: str, *, invisible: bool = False) -> Screening:
+    """Score one document chunk at ingest (L3); ``invisible`` means its page hides PDF text."""
+    screening = screen_question(clean_question(text))
+    if not invisible and _HIDDEN_TEXT.search(text.removeprefix(_BOM)) is None:
+        return screening
+    return Screening(Risk.HIGH, screening.score + HIGH_SCORE, (*screening.rules, "hidden_text"))
