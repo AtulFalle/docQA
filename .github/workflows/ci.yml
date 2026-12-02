@@ -389,16 +389,15 @@ jobs:
 
       - name: Retrieval p95 against the committed baseline
         run: |
-          if [ "${{ steps.stack.outcome }}" = success ]; then
-            uv run --no-sync docqa-bench --label "ci ${{ github.event.pull_request.head.sha }}" \
-              ci-guard --out dist/perf-guard || true
-          fi
-          if [ ! -f dist/perf-guard/ci-guard.json ]; then
-            echo "::warning title=perf guard::no measurement (stack or bench error); not a regression"
+          # Only a stack that did not come up is skipped; a bench error fails the job.
+          if [ "${{ steps.stack.outcome }}" != success ]; then
+            echo "::warning title=perf guard::stack did not start; not measured"
             exit 0
           fi
-          cat dist/perf-guard/ci-guard.md >> "$GITHUB_STEP_SUMMARY"
-          jq -e '.status != "fail"' dist/perf-guard/ci-guard.json
+          uv run --no-sync docqa-bench --label "ci ${{ github.event.pull_request.head.sha }}" \
+            ci-guard --out dist/perf-guard || rc=$?
+          if [ -f dist/perf-guard/ci-guard.md ]; then cat dist/perf-guard/ci-guard.md >> "$GITHUB_STEP_SUMMARY"; fi
+          exit ${rc:-0}
 
       - name: Upload the results
         if: always()
