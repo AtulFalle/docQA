@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import Integer, delete, func, select, update
+from sqlalchemy import Integer, delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -31,9 +31,18 @@ from docqa_core.db.models import (
 from docqa_core.db.session import set_tenant_context
 from docqa_core.domain.documents import Chunk
 from docqa_core.domain.errors import DocumentRejectedError, NotFoundError
+from docqa_core.spelling import vocabulary
 from docqa_core.value_sets import IndexEntryStatus, RejectionReason, VersionStatus
 
 _MESSAGE_CHARS = 500
+# One statement for any number of terms (arrays, not a parameter per row).
+_ADD_TERMS = text(
+    "INSERT INTO tenant_terms (tenant_id, term, frequency)"
+    " SELECT :t, term, n FROM unnest(CAST(:terms AS varchar[]), CAST(:counts AS integer[]))"
+    " AS v(term, n)"
+    " ON CONFLICT (tenant_id, term) DO UPDATE"
+    " SET frequency = tenant_terms.frequency + EXCLUDED.frequency"
+)
 # The ADR 0006 duplicate rule: one live version per content hash in a tenant.
 DUPLICATE_CONSTRAINT = "uq_document_versions_tenant_id_content_hash"
 
@@ -159,7 +168,11 @@ class VersionStore:
             ) from exc
 
     async def save_chunks(self, ctx: VersionContext, chunks: Sequence[Chunk], chunker: str) -> None:
-        """Insert or replace chunk rows by ordinal."""
+        """Insert or replace chunk rows by ordinal, and add their words to the tenant's terms.
+
+        Term frequencies are approximate: a retried batch counts its words again, which only
+        nudges how spelling correction ranks candidates.
+        """
         if not chunks:
             return
         rows = [_chunk_row(chunk, chunker) for chunk in chunks]
@@ -181,9 +194,15 @@ class VersionStore:
                 )
             },
         )
+        counts = vocabulary(chunk.text for chunk in chunks)
+        terms = sorted(counts)  # one lock order, so concurrent batches of a tenant cannot deadlock
         async with self._sessions() as session, session.begin():
             await set_tenant_context(session, ctx.tenant_id)
             await session.execute(statement)
+            await session.execute(
+                _ADD_TERMS,
+                {"t": ctx.tenant_id, "terms": terms, "counts": [counts[t] for t in terms]},
+            )
 
     async def progress(
         self, ctx: VersionContext, job_id: uuid.UUID, *, step: str, current: int, total: int

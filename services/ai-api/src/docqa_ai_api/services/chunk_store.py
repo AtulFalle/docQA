@@ -24,6 +24,11 @@ from docqa_core.domain.documents import Chunk
 # :admin, :u and :groups come from the principal.
 # Index-only with ix_documents_tenant_id_updated_at.
 _REVISION = text("SELECT max(updated_at) FROM documents WHERE tenant_id = :t")
+# Bounds a speller's memory on a huge vocabulary; the rarest words are left out first.
+MAX_TERMS = 200_000
+_TERMS = text(
+    "SELECT term, frequency FROM tenant_terms WHERE tenant_id = :t ORDER BY frequency DESC LIMIT :n"
+)
 _LOAD = text(
     "SELECT c.id, c.tenant_id, c.document_id, c.document_version_id, c.ordinal, c.text,"
     " c.page_start, c.page_end, c.section_path"
@@ -55,6 +60,12 @@ class ChunkStore:
         async with self._session(principal) as session:
             latest = await session.scalar(_REVISION, {"t": principal.tenant_id})
             return str(latest)
+
+    async def terms(self, principal: Principal) -> dict[str, int]:
+        """The tenant's most frequent words and their chunk counts, for spelling correction."""
+        async with self._session(principal) as session:
+            rows = await session.execute(_TERMS, {"t": principal.tenant_id, "n": MAX_TERMS})
+            return {row.term: row.frequency for row in rows}
 
     async def load(self, ids: Sequence[UUID], *, principal: Principal) -> dict[UUID, Chunk]:
         """Return the visible chunks among ``ids``, by id. Hidden or missing ids are left out."""

@@ -14,6 +14,7 @@ from docqa_core.db.models.documents import (
     DocumentVersion,
     DocumentVersionIndex,
     Job,
+    TenantTerm,
     UploadSession,
 )
 from docqa_core.db.models.enums import (
@@ -61,6 +62,7 @@ TENANT_SCOPED_TABLES: tuple[str, ...] = (
     "feedback",
     "usage_events",
     "usage_daily",
+    "tenant_terms",
 )
 
 #: Global tables without RLS.
@@ -103,6 +105,7 @@ __all__ = [
     "Tenant",
     "TenantSettings",
     "TenantStatus",
+    "TenantTerm",
     "UploadSession",
     "UploadStatus",
     "UsageDaily",

@@ -75,12 +75,14 @@ class RetrievalSettings(BaseModel):
     ``memory``: the configured ``vector_store`` provider, the fake in tests and with
     ``dev_corpus_dir``. ``hybrid``: dense and BM25 keyword search in Qdrant over what the worker
     ingested, fused with reciprocal rank fusion inside Qdrant, with the ACL pre-filter
-    (Discussion #179).
+    (Discussion #179). ``spelling``: in hybrid mode, correct question typos before searching
+    (G8); off only to measure the baseline.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     mode: Literal["memory", "hybrid"] = "memory"
+    spelling: bool = True
 
 
 class CacheSettings(BaseModel):

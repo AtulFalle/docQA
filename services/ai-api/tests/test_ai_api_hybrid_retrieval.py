@@ -92,6 +92,16 @@ async def test_one_fused_query_then_postgres_drops_what_it_hides() -> None:
     assert index.asked == [("leave policy", 5)]
 
 
+async def test_keyword_search_also_matches_the_extra_keywords() -> None:
+    index = StubIndex([VectorHit(A, 0.9)])
+
+    await hybrid(index, StubChunks(visible={A})).search(
+        "leave policy", principal=member(), limit=5, keywords="leeve policy"
+    )
+
+    assert index.asked == [("leave policy leeve policy", 5)]
+
+
 async def test_nothing_is_found_before_anything_is_indexed() -> None:
     assert (
         await hybrid(None, StubChunks(visible=set())).search("q", principal=member(), limit=5) == []
