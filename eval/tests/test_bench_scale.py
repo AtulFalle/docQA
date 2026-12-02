@@ -15,6 +15,7 @@ class FakeClient:
         self.status = status
         self.answer = answer or Answer(200, 0.01, 0.02, True, 0.0)
         self.uploads = 0
+        self.asked: list[str] = []
 
     def upload(self, filename: str, content: bytes, *, mime: str) -> Upload:
         self.uploads += 1
@@ -24,6 +25,7 @@ class FakeClient:
         return JobOutcome(self.status, None, 0.0)
 
     def ask(self, question: str) -> Answer:
+        self.asked.append(question)
         return self.answer
 
     def close(self) -> None:
@@ -91,6 +93,19 @@ def test_query_latency_records_four_goals(monkeypatch: pytest.MonkeyPatch) -> No
         ("G3.2b", "pass"),
     ]
     assert results[3].details["transport_errors"] == 0
+
+
+def test_query_latency_asks_new_questions_each_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(query_latency.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(query_latency, "retrieval_quantile", lambda *a, **k: 20.0)
+    config = query_latency.QueryConfig(sequential=3, users=1, load_seconds=0.01)
+    asked = []
+    for run_id in ("run-1", "run-2"):
+        client = FakeClient()
+        query_latency.run(lambda c=client: c, FakeStore(), run_id, config)  # type: ignore[arg-type,misc]
+        asked.append(client.asked[:3])
+
+    assert asked[0] != asked[1]
 
 
 def test_retrieval_quantile_reads_prometheus_through_grafana(

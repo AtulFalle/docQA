@@ -10,12 +10,16 @@ alone. Records:
 
 The corpus size at the time of the run is stored in the details, so runs at 10k, 100k and
 500k chunks line up on the Goal board's corpus-size panel (G3.3).
+
+Question seeds come from the run id, so each run starts with a cold answer cache (G4) and
+retrieval is measured; each load user still repeats its own pool, which exercises the cache.
 """
 
 import random
 import statistics
 import threading
 import time
+import zlib
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -94,15 +98,17 @@ def sequential(client: BackendClient, asked: list[str]) -> LoadResult:
     return LoadResult(answers, started, time.time())
 
 
-def concurrent(new_client: Callable[[], BackendClient], users: int, seconds: float) -> LoadResult:
-    """``users`` threads, each asking questions in a loop for ``seconds``."""
+def concurrent(
+    new_client: Callable[[], BackendClient], users: int, seconds: float, *, seed: int = 100
+) -> LoadResult:
+    """``users`` threads, each asking its own pool of questions in a loop for ``seconds``."""
     answers: list[Answer] = []
     lock = threading.Lock()
     deadline = time.monotonic() + seconds
 
     def user(index: int) -> None:
         client = new_client()
-        pool = questions(50, seed=100 + index)
+        pool = questions(50, seed=seed + index)
         i = 0
         while time.monotonic() < deadline:
             answer = client.ask(pool[i % len(pool)])
@@ -137,7 +143,8 @@ def run(
 ) -> list[GoalResult]:
     """Run G3.1 alone, then G3.2 under load; record every goal and return the results."""
     corpus = store.corpus_size()
-    alone = sequential(new_client(), questions(config.sequential))
+    seed = zlib.crc32(run_id.encode())
+    alone = sequential(new_client(), questions(config.sequential, seed=seed))
 
     def server(q: float, phase: LoadResult) -> float | None:
         return retrieval_quantile(
@@ -146,7 +153,7 @@ def run(
 
     alone_details = {**corpus, **_client_ms(alone)}
     time.sleep(15)  # let the last scrape of the alone phase land before the load starts
-    loaded = concurrent(new_client, config.users, config.load_seconds)
+    loaded = concurrent(new_client, config.users, config.load_seconds, seed=seed + 1)
     time.sleep(15)
     load_details = {**corpus, **_client_ms(loaded), "users": config.users}
     store.samples(
