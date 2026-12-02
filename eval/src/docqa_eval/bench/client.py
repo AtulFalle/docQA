@@ -56,6 +56,15 @@ class Answer:
     started_at: float
     cited: tuple[str, ...] = ()
     """Ids of the documents the final answer cites."""
+    text: str = ""
+    """The final answer text (empty when the request failed)."""
+    model: str = ""
+    """The model that wrote it (``none`` when it abstained without calling one)."""
+    abstained: bool = False
+    error_code: str | None = None
+    """The error envelope's ``code`` when the backend refused or the stream failed."""
+    first_delta_s: float | None = None
+    """Seconds to the first answer text (``delta`` event): time to first token as users see it."""
 
 
 @dataclass(frozen=True)
@@ -99,33 +108,41 @@ class BackendClient:
         self, filename: str, content: bytes, *, mime: str, visibility: str = "tenant"
     ) -> Upload:
         """Upload ``content`` through presigned multipart parts and complete it."""
-        plan = self._json(
-            self._api.post(
-                "/uploads",
-                json={
-                    "filename": filename,
-                    "sizeBytes": len(content),
-                    "mimeType": mime,
-                    "sha256": hashlib.sha256(content).hexdigest(),
-                },
-            ),
-            201,
+        plan = self.start_upload(
+            filename, len(content), mime=mime, sha256=hashlib.sha256(content).hexdigest()
         )
         size = int(plan["partSizeBytes"])
         for part in plan["partUrls"]:
             start = (int(part["partNumber"]) - 1) * size
-            chunk = content[start : start + size]
-            url = part["url"]
-            response = _retrying(partial(self._storage.put, url, content=chunk))
-            if response.status_code != 200:  # noqa: PLR2004 - HTTP OK
-                raise BenchError(f"part {part['partNumber']} of {filename}: {response.status_code}")
+            self.put_part(part, content[start : start + size])
+        return self.complete(plan["uploadId"], visibility=visibility)
+
+    def start_upload(self, filename: str, size: int, *, mime: str, sha256: str) -> dict[str, Any]:
+        """``POST /uploads``: the plan with a presigned URL per part."""
+        body = {"filename": filename, "sizeBytes": size, "mimeType": mime, "sha256": sha256}
+        return self._json(self._api.post("/uploads", json=body), 201)
+
+    def resume_upload(self, upload_id: str) -> dict[str, Any]:
+        """``GET /uploads/{id}``: parts already stored, fresh URLs for the rest."""
+        return self._json(_retrying(lambda: self._api.get(f"/uploads/{upload_id}")), 200)
+
+    def put_part(self, part: dict[str, Any], chunk: bytes) -> None:
+        """PUT one part's bytes to its presigned URL."""
+        response = _retrying(partial(self._storage.put, part["url"], content=chunk))
+        if response.status_code != 200:  # noqa: PLR2004 - HTTP OK
+            raise BenchError(f"part {part['partNumber']}: {response.status_code}")
+
+    def complete(self, upload_id: str, *, visibility: str = "tenant") -> Upload:
+        """Finish an upload: creates the document and queues its ingest job."""
         done = self._json(
-            self._api.post(
-                f"/uploads/{plan['uploadId']}/complete", json={"visibility": visibility}
-            ),
+            self._api.post(f"/uploads/{upload_id}/complete", json={"visibility": visibility}),
             202,
         )
         return Upload(document_id=done["documentId"], job_id=done["jobId"])
+
+    def job(self, job_id: str) -> dict[str, Any]:
+        """``GET /jobs/{id}``: status and progress."""
+        return self._json(_retrying(lambda: self._api.get(f"/jobs/{job_id}")), 200)
 
     def wait_for_job(self, job_id: str, *, timeout_s: float, poll_s: float = 0.5) -> JobOutcome:
         """Poll the job until it ends; raise if it does not end within ``timeout_s``."""
@@ -149,22 +166,58 @@ class BackendClient:
         started = time.perf_counter()
         first: float | None = None
         done = False
-        cited: tuple[str, ...] = ()
+        final: dict[str, Any] = {}
+        error_code: str | None = None
+        first_delta: float | None = None
+        event = ""
         headers = {"Accept": "text/event-stream", "Idempotency-Key": f"bench-{uuid.uuid4().hex}"}
         try:
             with self._api.stream(
                 "QUERY", "/queries", json={"question": question}, headers=headers
             ) as response:
+                if response.status_code != 200:  # noqa: PLR2004 - HTTP OK
+                    error_code = _code(response.read())
                 for line in response.iter_lines():
                     if line.startswith("event:"):
                         first = first if first is not None else time.perf_counter() - started
-                        done = done or line == "event: done"
-                    elif done and line.startswith("data:"):
-                        cited = _cited(line.removeprefix("data:"))
+                        event = line.removeprefix("event:").strip()
+                        done = done or event == "done"
+                        if event == "delta" and first_delta is None:
+                            first_delta = time.perf_counter() - started
+                    elif line.startswith("data:") and event in {"done", "error"}:
+                        data = json.loads(line.removeprefix("data:"))
+                        if event == "done":
+                            final = data
+                        else:
+                            error_code = str(data.get("code") or "error")
                 status = response.status_code
         except httpx.HTTPError:
             status = 0
-        return Answer(status, first, time.perf_counter() - started, done, started_at, cited)
+        return Answer(
+            status,
+            first,
+            time.perf_counter() - started,
+            done,
+            started_at,
+            tuple(c["documentId"] for c in final.get("citations", [])),
+            text=str(final.get("answer", "")),
+            model=str(final.get("model", "")),
+            abstained=bool(final.get("abstained", False)),
+            error_code=error_code,
+            first_delta_s=first_delta,
+        )
+
+    def documents(self) -> list[dict[str, Any]]:
+        """Every document this user can see (``GET /documents``, all pages)."""
+        found: list[dict[str, Any]] = []
+        cursor: str | None = None
+        while True:
+            params: dict[str, Any] = {"limit": 100, **({"cursor": cursor} if cursor else {})}
+            page = self._json(_retrying(partial(self._api.get, "/documents", params=params)), 200)
+            found.extend(page.get("items", []))
+            cursor = page.get("nextCursor")
+            if not cursor:
+                return found
 
     @staticmethod
     def _json(response: httpx.Response, expected: int) -> dict[str, Any]:
@@ -177,6 +230,8 @@ class BackendClient:
         return body
 
 
-def _cited(data: str) -> tuple[str, ...]:
-    citations = json.loads(data).get("citations", [])
-    return tuple(c["documentId"] for c in citations)
+def _code(body: bytes) -> str:
+    try:
+        return str(json.loads(body).get("code") or "error")
+    except ValueError:
+        return "error"

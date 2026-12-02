@@ -36,6 +36,29 @@
         "sort": 0,
         "includeAll": false,
         "multi": false
+      },
+      {
+        "name": "models",
+        "label": "Models",
+        "type": "custom",
+        "query": "fake,real",
+        "current": {
+          "text": "fake",
+          "value": "fake"
+        },
+        "options": [
+          {
+            "text": "fake",
+            "value": "fake",
+            "selected": true
+          },
+          {
+            "text": "real",
+            "value": "real",
+            "selected": false
+          }
+        ],
+        "hide": 0
       }
     ]
   },
@@ -345,6 +368,74 @@
             "uid": "docqa-analytics"
           },
           "rawSql": "SELECT ru.started_at, ru.label, ru.config->>'scenario' AS scenario, ru.config->>'models' AS models,\n       ru.git_commit AS commit,\n       count(re.*) FILTER (WHERE re.status = 'pass') || ' / ' || count(re.*) AS goals_met\nFROM bench.runs ru LEFT JOIN bench.results re ON re.run_id = ru.id\nGROUP BY ru.id ORDER BY ru.started_at DESC LIMIT 50",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "All goals met (latest result of each goal, ${models} models)",
+      "description": "Goals that passed their target in the selected run (Discussion #179).",
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 24,
+        "h": 4
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "docqa-analytics"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "docqa-analytics"
+          },
+          "rawSql": "WITH latest AS (SELECT DISTINCT ON (r.goal) r.goal, r.metric, r.value, r.unit, r.target_op, r.target, r.status, ru.label, ru.config->>'models' AS models, r.recorded_at FROM bench.results r JOIN bench.runs ru ON ru.id = r.run_id WHERE ru.config->>'models' = '${models}' ORDER BY r.goal, r.recorded_at DESC) SELECT count(*) FILTER (WHERE status = 'pass') || ' / ' || count(*) AS met FROM latest",
+          "format": "table",
+          "rawQuery": true,
+          "editorMode": "code",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "/^met$/",
+          "values": false
+        },
+        "textMode": "value",
+        "colorMode": "none",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "Latest result of every goal (${models} models)",
+      "description": "Every recorded run, newest first, with how many goals it met.",
+      "gridPos": {
+        "x": 0,
+        "y": 36,
+        "w": 24,
+        "h": 14
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "docqa-analytics"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "docqa-analytics"
+          },
+          "rawSql": "WITH latest AS (SELECT DISTINCT ON (r.goal) r.goal, r.metric, r.value, r.unit, r.target_op, r.target, r.status, ru.label, ru.config->>'models' AS models, r.recorded_at FROM bench.results r JOIN bench.runs ru ON ru.id = r.run_id WHERE ru.config->>'models' = '${models}' ORDER BY r.goal, r.recorded_at DESC) SELECT goal, metric, round(value::numeric, 3) AS value, unit, target_op || ' ' || target AS target, status, label AS run, recorded_at FROM latest ORDER BY string_to_array(regexp_replace(goal, '[^0-9.]', '', 'g'), '.')::int[], goal",
           "format": "table",
           "rawQuery": true,
           "editorMode": "code",

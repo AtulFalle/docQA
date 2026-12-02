@@ -49,15 +49,19 @@ def _content(lines: list[str]) -> bytes:
 
 def make_pdf(pages: int, *, seed: int = 7, tag: str = "") -> bytes:
     """A valid text PDF with ``pages`` pages of extractable text (Helvetica, 40 lines each)."""
-    count = pages
+    return pdf_from_streams([_content(lines) for lines in page_texts(pages, seed=seed, tag=tag)])
+
+
+def pdf_from_streams(streams: list[bytes]) -> bytes:
+    """A valid PDF with one content stream per page (font /F1 is Helvetica, page 612 x 792)."""
+    count = len(streams)
     font_id = 3 + 2 * count
     kids = " ".join(f"{3 + 2 * i} 0 R" for i in range(count))
     objects: list[bytes] = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         f"<< /Type /Pages /Kids [{kids}] /Count {count} >>".encode(),
     ]
-    for i, lines in enumerate(page_texts(pages, seed=seed, tag=tag)):
-        content = _content(lines)
+    for i, content in enumerate(streams):
         objects.append(
             f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {4 + 2 * i} 0 R "
             f"/Resources << /Font << /F1 {font_id} 0 R >> >> >>".encode()

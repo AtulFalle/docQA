@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from docqa_ai_api.dev_corpus import dev_document_id, dev_group_id, dev_tenant_id, dev_user_id
 from docqa_ai_api.main import create_app
 from docqa_ai_api.security import GROUPS_HEADER, ROLE_HEADER, TENANT_HEADER, USER_HEADER
-from docqa_ai_api.services.answering import EMPTY_QUESTION_TEXT, REFUSAL_TEXT
+from docqa_ai_api.services.question_screen import EMPTY_QUESTION_TEXT, REFUSAL_TEXT
 from docqa_core.config import ProviderSettings, ProvidersSettings, Settings
 
 CORPUS = Path(__file__).resolve().parents[3] / "eval" / "corpus" / "sample"
