@@ -32,6 +32,8 @@ from docqa_eval.bench.prometheus import retrieval_quantile
 from docqa_eval.bench.results import GoalResult, ResultsStore
 
 HTTP_OK = 200
+# Metrics reach Prometheus after the 10 s OTLP export and the collector's flush.
+EXPORT_LAG_S = 30.0
 _TEMPLATES = (
     "What does the {a} say about {b}?",
     "How is {a} {b} handled in the {c} section?",
@@ -149,14 +151,14 @@ def run(
     alone = sequential(new_client(), questions(config.sequential, seed=seed))
 
     def server(q: float, phase: LoadResult) -> float | None:
-        return retrieval_quantile(
-            config.grafana, q, window_s=phase.ended - phase.started, at=phase.ended
-        )
+        # Samples are stamped when they reach Prometheus, up to EXPORT_LAG_S after the phase.
+        end = phase.ended + EXPORT_LAG_S
+        return retrieval_quantile(config.grafana, q, window_s=end - phase.started, at=end)
 
     alone_details = {**corpus, **_client_ms(alone)}
-    time.sleep(15)  # let the last scrape of the alone phase land before the load starts
+    time.sleep(EXPORT_LAG_S)  # the alone phase's window must not reach into the load
     loaded = concurrent(new_client, config.users, config.load_seconds, seed=seed + 1)
-    time.sleep(15)
+    time.sleep(EXPORT_LAG_S)
     load_details = {**corpus, **_client_ms(loaded), "users": config.users}
     store.samples(
         run_id,
