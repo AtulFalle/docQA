@@ -137,6 +137,12 @@ class BackendClient:
             time.sleep(poll_s)
         raise BenchError(f"job {job_id} did not finish within {timeout_s:.0f} s")
 
+    def delete(self, document_id: str) -> None:
+        """Delete a document (hidden at once, its vectors removed by a job)."""
+        response = _retrying(lambda: self._api.delete(f"/documents/{document_id}"))
+        if response.status_code != 204:  # noqa: PLR2004 - HTTP No Content
+            raise BenchError(f"DELETE /documents/{document_id}: {response.status_code}")
+
     def ask(self, question: str) -> Answer:
         """Ask through the streamed ``QUERY /queries``, as the web app does, and time it."""
         started_at = time.time()

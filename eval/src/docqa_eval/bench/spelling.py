@@ -33,6 +33,10 @@ TOPICS = tuple(_TOPICS.split())
 MAX_DOCUMENTS = len(TOPICS) // 2
 _LETTERS = "abcdefghijklmnopqrstuvwxyz"
 
+# Metrics reach Prometheus late: 10 s OTLP export, then the scrape (over 30 s seen on the stack).
+EXPORT_LAG_S = 60
+WARM_UP_QUESTIONS = 8
+
 
 @dataclass(frozen=True)
 class SpellingConfig:
@@ -106,19 +110,28 @@ def run(
     time.sleep(config.settle_s)
     rng = random.Random(8)  # noqa: S311 - synthetic text
     pairs = [question_pair(i, rng) for i in range(count)]
+    # Warm-up, not timed and never repeated (so not answer-cache hits later): each ai-api process
+    # loads its speller on its first question, and its latency series must exist before the
+    # window so ``increase()`` counts every timed sample.
+    for i in range(WARM_UP_QUESTIONS):
+        client.ask(f"warm-up question {i} for {run_id}")
+    time.sleep(EXPORT_LAG_S)
     started = time.time()
     clean = _recall(client, [(c, u.document_id) for (c, _), u in zip(pairs, uploads, strict=True)])
     typos = _recall(client, [(t, u.document_id) for (_, t), u in zip(pairs, uploads, strict=True)])
-    ended = time.time()
+    # Topic words are fixed per index, so a later run must not find this run's documents.
+    for upload in uploads:
+        client.delete(upload.document_id)
     client.close()
     details = {
         "documents": count,
         "clean_recall_pct": round(clean, 1),
         "typo_recall_pct": round(typos, 1),
     }
-    time.sleep(15)  # let the last scrape land
+    time.sleep(EXPORT_LAG_S)  # let the last export and scrape land, then include them
+    now = time.time()
     p95 = quantile_ms(
-        config.grafana, "docqa_spelling_duration_seconds", 0.95, window_s=ended - started, at=ended
+        config.grafana, "docqa_spelling_duration_seconds", 0.95, window_s=now - started, at=now
     )
     results = [
         GoalResult(

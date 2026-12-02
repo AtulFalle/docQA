@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from docqa_eval.bench import cli, fairness, many_docs, prometheus, query_latency, spelling
-from docqa_eval.bench.client import Answer, JobOutcome, Upload
+from docqa_eval.bench.client import Answer, BackendClient, BenchError, JobOutcome, Upload
 from docqa_eval.bench.results import GoalResult
 
 
@@ -155,10 +155,15 @@ def test_spelling_compares_typo_recall_with_clean_recall(monkeypatch: pytest.Mon
     monkeypatch.setattr(spelling, "quantile_ms", lambda *a, **k: 0.4)
     clean = {spelling.question_pair(i, random.Random(0))[0] for i in range(4)}
 
+    deleted: list[str] = []
+
     class Client(FakeClient):
         def ask(self, question: str) -> Answer:
             found = question in clean or "depreciation" in question  # document 0 keeps it
             return Answer(200, 0.01, 0.02, True, 0.0, ("d",) if found else ())
+
+        def delete(self, document_id: str) -> None:
+            deleted.append(document_id)
 
     results = spelling.run(
         Client,  # type: ignore[arg-type]
@@ -172,6 +177,17 @@ def test_spelling_compares_typo_recall_with_clean_recall(monkeypatch: pytest.Mon
         ("G8.2", 0.4, "pass"),
     ]
     assert results[0].details["clean_recall_pct"] == 100.0
+    assert len(deleted) == 4  # a rerun must not find this run's documents
+
+
+def test_client_deletes_a_document() -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(204 if request.url.path.endswith("/d1") else 404)
+
+    client = BackendClient("http://api", transport=httpx.MockTransport(handle))
+    client.delete("d1")
+    with pytest.raises(BenchError, match="404"):
+        client.delete("d2")
 
 
 def test_retrieval_quantile_reads_prometheus_through_grafana(
