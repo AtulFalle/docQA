@@ -346,3 +346,67 @@ jobs:
       - name: Service logs on failure
         if: failure()
         run: docker compose -f infra/docker/docker-compose.yml --profile app logs backend ai-api otel-lgtm langfuse --tail 200
+
+  # G7.3 (Discussion #179): a CI-scale benchmark, 1,000 one-page documents with fake models, on
+  # every PR to main. Fails only when retrieval p95 is more than 20 % over the committed
+  # eval/benchmarks/ci-retrieval-baseline.json on every attempt. A stack that does not come up,
+  # or a run that measures nothing, only warns: other jobs catch broken services.
+  perf-guard:
+    name: perf guard (retrieval p95 vs committed baseline)
+    if: github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    needs: [lint, js]
+    timeout-minutes: 25
+    env:
+      # Benchmarks measure load, not the per-user question limit.
+      QUERY_RATE_LIMIT_PER_MINUTE: '10000'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          enable-cache: true
+
+      - name: Install the bench CLI
+        run: |
+          uv python install 3.12
+          uv sync --locked --package docqa-eval --no-dev
+
+      - name: Start the stack and seed the dev tenant
+        id: stack
+        continue-on-error: true
+        run: |
+          docker compose -f infra/docker/docker-compose.yml --profile app up -d --build \
+            postgres qdrant otel-lgtm backend-migrate ai-api worker backend web
+          for _ in $(seq 1 90); do
+            curl -fsS http://localhost:3000/api/v1/health/ready && break
+            sleep 2
+          done
+          curl -fsS http://localhost:3000/api/v1/health/ready
+          docker compose -f infra/docker/docker-compose.yml --profile app \
+            exec -T ai-api python -m docqa_ai_api.seed /corpus
+
+      - name: Retrieval p95 against the committed baseline
+        run: |
+          # Only a stack that did not come up is skipped; a bench error fails the job.
+          if [ "${{ steps.stack.outcome }}" != success ]; then
+            echo "::warning title=perf guard::stack did not start; not measured"
+            exit 0
+          fi
+          uv run --no-sync docqa-bench --label "ci ${{ github.event.pull_request.head.sha }}" \
+            ci-guard --out dist/perf-guard || rc=$?
+          if [ -f dist/perf-guard/ci-guard.md ]; then cat dist/perf-guard/ci-guard.md >> "$GITHUB_STEP_SUMMARY"; fi
+          exit "${rc:-0}"
+
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: perf-guard
+          path: dist/perf-guard
+          if-no-files-found: ignore
+
+      - name: Service logs when nothing was measured
+        if: always() && hashFiles('dist/perf-guard/ci-guard.json') == ''
+        run: docker compose -f infra/docker/docker-compose.yml --profile app logs backend ai-api worker --tail 200
