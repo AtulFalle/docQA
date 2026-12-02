@@ -5,5 +5,8 @@ overrides:
   # foreground-child (via @nx/jest > babel-plugin-istanbul) pulls cross-spawn 7.0.x
   # (GHSA-ghv9-86vm-4v8m); 7.1.0+ is patched and API-compatible.
   'cross-spawn@>=7.0.0 <7.1.0': ^7.1.2
+  # webpack-dev-server > sockjs pulls websocket-driver < 0.8.0 (critical: message corruption
+  # and DoS); 0.8.2 is patched. Exact pin: 0.8.3 is still inside the image's minimum release age.
+  'websocket-driver@<0.8.0': 0.8.2
 onlyBuiltDependencies:
   - nx

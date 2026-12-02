@@ -274,6 +274,8 @@ jobs:
             no-cache-filters: runtime
           - name: backend
             dockerfile: apps/backend/Dockerfile
+            # Rebuilt without cache so OS security upgrades are always current.
+            no-cache-filters: runtime
           - name: ai-api
             dockerfile: services/ai-api/Dockerfile
             # Rebuilt without cache so OS security upgrades are always current.
