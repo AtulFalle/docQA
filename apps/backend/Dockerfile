@@ -18,6 +18,10 @@ CMD ["pnpm","prisma","migrate","deploy","--config","apps/backend/prisma.config.t
 
 # Must stay last: the default target of a plain `docker build`.
 FROM node:24-alpine AS runtime
+# Pull in Alpine security fixes newer than the base image (for example OpenSSL); CI rebuilds
+# this stage without the layer cache, so every build gets the current fixes.
+# hadolint ignore=DL3017
+RUN apk upgrade --no-cache
 ENV NODE_ENV=production
 WORKDIR /app
 RUN corepack enable
