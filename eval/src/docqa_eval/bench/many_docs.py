@@ -42,17 +42,29 @@ class ManyDocsConfig:
     dev_user: str = "u_eng_1"
 
 
+def upload_shard(client: BackendClient, run_id: str, pages: int, indexes: range) -> list[str]:
+    """Upload one small text document per index; return the ingest job ids."""
+    jobs = []
+    for index in indexes:
+        content = make_text(pages, seed=index, tag=f"{run_id}-{index}")
+        jobs.append(
+            client.upload(f"bench-{run_id[:8]}-{index}.txt", content, mime="text/plain").job_id
+        )
+    return jobs
+
+
+def wait_all(client: BackendClient, jobs: list[str], timeout_s: float) -> list[str]:
+    """Wait for every job to end; return their final statuses."""
+    return [client.wait_for_job(job, timeout_s=timeout_s).status for job in jobs]
+
+
 def _upload_and_wait(
     new_client: Callable[[], BackendClient], run_id: str, config: ManyDocsConfig, indexes: range
 ) -> list[str]:
     client = new_client()
-    jobs = []
-    for index in indexes:
-        content = make_text(config.pages, seed=index, tag=f"{run_id}-{index}")
-        jobs.append(
-            client.upload(f"bench-{run_id[:8]}-{index}.txt", content, mime="text/plain").job_id
-        )
-    statuses = [client.wait_for_job(job, timeout_s=config.timeout_s).status for job in jobs]
+    statuses = wait_all(
+        client, upload_shard(client, run_id, config.pages, indexes), config.timeout_s
+    )
     client.close()
     return statuses
 
