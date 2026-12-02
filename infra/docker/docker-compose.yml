@@ -312,6 +312,8 @@ services:
       DOCQA_LANGFUSE__CAPTURE_CONTENT: 'true'
     volumes:
       - ../../eval/corpus/sample:/corpus:ro
+      # Local model files, such as the injection classifier (README: Real models). Git-ignored.
+      - ../../models:/models:ro
     ports:
       - '8001:8000' # internal AI service; exposed on the host for local debugging only
     depends_on:
@@ -335,6 +337,8 @@ services:
         required: false
     environment:
       <<: *app-env
+    volumes:
+      - ../../models:/models:ro
     depends_on:
       temporal:
         condition: service_started
