@@ -41,6 +41,15 @@ class VectorHit:
     score: float
 
 
+# G2.1 memory budget (Discussion #179): dense vectors searched as int8 in RAM (a quarter of
+# float32), full vectors on disk for rescoring the candidates.
+_INT8 = models.ScalarQuantization(
+    scalar=models.ScalarQuantizationConfig(
+        type=models.ScalarType.INT8, quantile=0.99, always_ram=True
+    )
+)
+
+
 def visibility_filter(principal: Principal) -> models.Filter:
     """The pre-filter for ``principal``: its tenant, and its principal set unless it is an admin.
 
@@ -106,11 +115,21 @@ class QdrantIndex:
                     f"Qdrant collection {self.collection!r} has no {SPARSE!r} sparse vectors; "
                     "it predates hybrid search and must be re-indexed"
                 )
+            if info.config.quantization_config is None:
+                # In place: Qdrant builds the int8 copy and moves the originals to disk.
+                await self._client.update_collection(
+                    self.collection,
+                    vectors_config={"": models.VectorParamsDiff(on_disk=True)},
+                    quantization_config=_INT8,
+                )
             return
         await self._client.create_collection(
             self.collection,
-            vectors_config=models.VectorParams(size=dimension, distance=_DISTANCES[distance]),
+            vectors_config=models.VectorParams(
+                size=dimension, distance=_DISTANCES[distance], on_disk=True
+            ),
             sparse_vectors_config={SPARSE: models.SparseVectorParams(modifier=models.Modifier.IDF)},
+            quantization_config=_INT8,
         )
         for field in _KEYWORD_FIELDS:
             await self._client.create_payload_index(
