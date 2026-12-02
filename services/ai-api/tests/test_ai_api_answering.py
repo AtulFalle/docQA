@@ -1,5 +1,6 @@
 """Answering: retrieval, citation checking and abstention, over the sample corpus with fakes."""
 
+from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -14,6 +15,7 @@ from docqa_ai_api.dev_corpus import (
 )
 from docqa_ai_api.services.answering import (
     ABSTAIN_TEXT,
+    NO_TRACE,
     PROMPT_VERSION,
     SYSTEM_PROMPT,
     Answerer,
@@ -22,6 +24,7 @@ from docqa_ai_api.services.answering import (
 )
 from docqa_ai_api.services.indexing import Indexer
 from docqa_ai_api.services.retrieval import Retriever, VectorSearch
+from docqa_ai_api.services.rewrite import QuestionRewriter
 from docqa_core.config import AnsweringSettings
 from docqa_core.domain import Chunk, Principal, ScoredChunk
 from docqa_core.providers.fakes import (
@@ -226,3 +229,36 @@ async def test_stream_abstains_without_deltas_or_a_model_call():
     assert isinstance(events[0], AnswerFinished)
     assert events[0].answer.abstained
     assert llm.calls == 0
+
+
+async def test_sources_are_trimmed_to_the_context_window():
+    answerer = await make_answerer(top_k=5, min_score=0.0, context_tokens=512, max_output_tokens=16)
+    sources = await answerer._sources("annual leave days", principal(), NO_TRACE)
+
+    fitted = answerer._fit("annual leave days", sources)
+
+    assert 0 < len(fitted) < len(sources)
+    assert fitted == sources[: len(fitted)]
+
+
+async def test_weak_retrieval_is_rewritten_and_searched_again():
+    llm = FakeLLM(reply="How many days of annual leave do employees get? [1]")
+    answerer = await make_answerer(llm, rewrite_weak=True, weak_score=0.99)
+    answerer = replace(answerer, rewriter=QuestionRewriter(llm))
+
+    answer = await answerer.answer("anual leeve dayz", principal=principal())
+
+    assert llm.calls == 2  # one rewrite, one answer
+    assert not answer.abstained
+
+
+async def test_strong_retrieval_skips_the_rewrite():
+    llm = FakeLLM()
+    answerer = replace(
+        await make_answerer(llm, rewrite_weak=True, weak_score=0.0),
+        rewriter=QuestionRewriter(llm),
+    )
+
+    await answerer.answer("How many days of annual leave do employees get?", principal=principal())
+
+    assert llm.calls == 1

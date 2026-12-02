@@ -59,7 +59,13 @@ class ProvidersSettings(BaseModel):
 
 
 class AnsweringSettings(BaseModel):
-    """How many candidates to retrieve, how many to answer from, and when to abstain."""
+    """How many candidates to retrieve, how many to answer from, and when to abstain.
+
+    ``context_tokens``: the model's context window; the lowest-ranked sources are dropped until
+    the prompt and ``max_output_tokens`` fit it (G5.2). With the ``routed`` LLM the smaller of
+    this and its largest route is used. ``rewrite_weak``: when no source scores at least
+    ``weak_score``, the LLM rewrites the question once and retrieval runs again (G8 slow path).
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -67,6 +73,9 @@ class AnsweringSettings(BaseModel):
     top_k: int = Field(default=5, ge=1, le=20)
     min_score: float = Field(default=0.3, ge=0.0, le=1.0)
     max_output_tokens: int = Field(default=512, ge=16, le=8192)
+    context_tokens: int = Field(default=8192, ge=512, le=1_048_576)
+    rewrite_weak: bool = False
+    weak_score: float = Field(default=0.5, ge=0.0, le=1.0)
 
 
 class RetrievalSettings(BaseModel):

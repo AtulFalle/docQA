@@ -59,12 +59,17 @@ class Usage:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class LLMRequest:
-    """A generation request: the messages plus sampling limits."""
+    """A generation request: the messages plus sampling limits.
+
+    ``question`` is the user's question alone, for routing (``providers.routed``); empty when
+    the request has none. Providers never send it: it is already inside ``messages``.
+    """
 
     messages: tuple[Message, ...]
     max_output_tokens: int
     temperature: float = 0.0
     stop: tuple[str, ...] = ()
+    question: str = ""
 
     def __post_init__(self) -> None:
         """Validate the request."""

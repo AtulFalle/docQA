@@ -302,6 +302,8 @@ services:
       DOCQA_RETRIEVAL__MODE: hybrid
       # Redis caches for query embeddings and answers (Discussion #179, G4).
       DOCQA_CACHE__ENABLED: 'true'
+      # Weak retrieval: the LLM rewrites the question once and searches again (G8 slow path).
+      DOCQA_ANSWERING__REWRITE_WEAK: 'true'
       # LLM traces. capture_content sends prompts and answers too; refused outside env=local.
       DOCQA_LANGFUSE__ENABLED: 'true'
       DOCQA_LANGFUSE__HOST: http://langfuse:3000

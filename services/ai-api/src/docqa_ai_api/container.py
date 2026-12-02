@@ -25,6 +25,7 @@ from docqa_ai_api.services.retrieval import (
     SearchMetrics,
     VectorSearch,
 )
+from docqa_ai_api.services.rewrite import QuestionRewriter
 from docqa_ai_api.services.spelling import QuestionSpeller, SpellingMetrics
 from docqa_core.config import ProviderSettings, Settings
 from docqa_core.db import make_sessionmaker
@@ -47,7 +48,7 @@ from docqa_core.qdrant_index import QdrantIndex
 from docqa_core.registry import Registry, import_plugins
 from docqa_core.search_index import active_index
 
-BUILTIN_PROVIDER_MODULES = ("docqa_core.providers.fakes",)
+BUILTIN_PROVIDER_MODULES = ("docqa_core.providers.fakes", "docqa_core.providers.routed")
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,7 +119,11 @@ def build_container(settings: Settings, engine: AsyncEngine | None = None) -> Co
             parser=parser, chunker=chunker, embedder=embedder, vector_store=vector_store
         ),
         answerer=Answerer(
-            retriever=retriever, llm=llm, settings=settings.answering, cache=answer_cache
+            retriever=retriever,
+            llm=llm,
+            settings=settings.answering,
+            cache=answer_cache,
+            rewriter=QuestionRewriter(llm) if settings.answering.rewrite_weak else None,
         ),
         observer=AnswerObserver(
             sink=build_sink(settings.langfuse),
