@@ -397,7 +397,7 @@ jobs:
           uv run --no-sync docqa-bench --label "ci ${{ github.event.pull_request.head.sha }}" \
             ci-guard --out dist/perf-guard || rc=$?
           if [ -f dist/perf-guard/ci-guard.md ]; then cat dist/perf-guard/ci-guard.md >> "$GITHUB_STEP_SUMMARY"; fi
-          exit ${rc:-0}
+          exit "${rc:-0}"
 
       - name: Upload the results
         if: always()
