@@ -41,6 +41,8 @@ from docqa_eval.bench.prometheus import histogram_ms, retrieval_quantile
 from docqa_eval.bench.results import GoalResult, ResultsStore
 
 HTTP_OK = 200
+# Metrics reach Prometheus after the 10 s OTLP export and the collector's flush.
+EXPORT_LAG_S = 30.0
 _TEMPLATES = (
     "What does the {a} say about {b}?",
     "How is {a} {b} handled in the {c} section?",
@@ -79,6 +81,8 @@ class QueryConfig:
     uploaders: int = 4
     broad_user: str = "u_hr_1"
     baseline_max_chunks: int = 20_000
+    salt: str = ""
+    """Added to the run id to seed the questions: a repeat in one run starts with a cold cache."""
 
 
 @dataclass(frozen=True)
@@ -187,7 +191,7 @@ def run(
 ) -> list[GoalResult]:
     """Run the one-user, load, ingest and access phases; record every goal and return them."""
     corpus = store.corpus_size()
-    seed = zlib.crc32(run_id.encode())
+    seed = zlib.crc32((run_id + config.salt).encode())
     alone = sequential(new_client(), questions(config.sequential, seed=seed))
     broad = (
         sequential(user_client(config.broad_user), questions(config.sequential, seed=seed + 7))
@@ -196,18 +200,18 @@ def run(
     )
 
     def server(q: float, phase: LoadResult) -> float | None:
-        return retrieval_quantile(
-            config.grafana, q, window_s=phase.ended - phase.started, at=phase.ended
-        )
+        # Samples are stamped when they reach Prometheus, up to EXPORT_LAG_S after the phase.
+        end = phase.ended + EXPORT_LAG_S
+        return retrieval_quantile(config.grafana, q, window_s=end - phase.started, at=end)
 
     alone_details = {**corpus, **_client_ms(alone)}
-    time.sleep(15)  # let the last scrape of the alone phase land before the load starts
+    time.sleep(EXPORT_LAG_S)  # the alone phase's window must not reach into the load
     loaded = concurrent(new_client, config.users, config.load_seconds, seed=seed + 1)
-    time.sleep(15)
+    time.sleep(EXPORT_LAG_S)
     ingesting = (
         _while_ingesting(new_client, run_id, config, seed + 2) if config.ingest_docs else None
     )
-    time.sleep(15)
+    time.sleep(EXPORT_LAG_S)
     load_details = {**corpus, **_client_ms(loaded), "users": config.users}
     store.samples(
         run_id,

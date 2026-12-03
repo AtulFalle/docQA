@@ -166,7 +166,8 @@ def test_query_latency_records_its_goals(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_query_latency_asks_new_questions_each_run(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(query_latency.time, "sleep", lambda _s: None)
     monkeypatch.setattr(query_latency, "retrieval_quantile", lambda *a, **k: 20.0)
-    config = query_latency.QueryConfig(sequential=3, users=1, load_seconds=0.01)
+    monkeypatch.setattr(query_latency, "histogram_ms", lambda *a, **k: 5.0)
+    config = query_latency.QueryConfig(sequential=3, users=1, load_seconds=0.01, ingest_docs=0)
     asked = []
     for run_id in ("run-1", "run-2"):
         client = FakeClient()

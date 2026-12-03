@@ -65,7 +65,7 @@ class ResultsStore:
         row = self._conn.execute(
             "INSERT INTO bench.runs (label, git_commit, machine, config)"
             " VALUES (%s, %s, %s::jsonb, %s::jsonb) RETURNING id",
-            (label, git_commit, json.dumps(machine), json.dumps(config)),
+            (label, git_commit, json.dumps(machine), json.dumps(config, default=str)),
         ).fetchone()
         if row is None:
             raise RuntimeError("bench.runs insert returned no id")

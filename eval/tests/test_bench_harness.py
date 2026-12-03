@@ -3,6 +3,7 @@
 import json
 import subprocess
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -167,7 +168,8 @@ def test_results_store_writes_runs_goals_and_samples() -> None:
     conn = FakeConn()
     store = ResultsStore(conn)  # type: ignore[arg-type]  # structural fake
 
-    run_id = store.start_run("lbl", git_commit="abc", machine={}, config={})
+    config = {"out": Path("dist")}  # CLI options such as ci-guard --out are paths
+    run_id = store.start_run("lbl", git_commit="abc", machine={}, config=config)
     store.record(run_id, GoalResult("G1.1", "m", 1, "bool", "==", 1))
     store.samples(run_id, "s", "MiB", [(datetime.now(UTC), 1.0)])
     store.samples(run_id, "s", "MiB", [])

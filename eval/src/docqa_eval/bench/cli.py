@@ -17,6 +17,7 @@ from typing import Any
 
 from docqa_eval.bench import (
     cache,
+    ci_guard,
     fairness,
     large_docs,
     many_docs,
@@ -72,6 +73,7 @@ def _parser() -> argparse.ArgumentParser:
     typos.add_argument("--settle", type=float, default=65, help="seconds before asking")
     typos.add_argument("--grafana", default="http://localhost:3002")
     _add_new_scenarios(sub)
+    ci_guard.add_arguments(sub.add_parser("ci-guard", help="G7.3: CI-scale retrieval p95 guard"))
     return parser
 
 
@@ -135,7 +137,14 @@ def _scenario(args: argparse.Namespace, store: ResultsStore, run_id: str) -> lis
     def user_client(user: str) -> BackendClient:
         return BackendClient(args.backend, dev_user=user, token=args.token)
 
-    if args.scenario in {"cache", "routing", "security", "crash-recovery", "big-upload"}:
+    if args.scenario in {
+        "cache",
+        "routing",
+        "security",
+        "crash-recovery",
+        "big-upload",
+        "ci-guard",
+    }:
         return _new_scenarios(args, store, run_id, new_client, user_client)
     if args.scenario == "many-docs":
         config = many_docs.ManyDocsConfig(
@@ -199,7 +208,9 @@ def _new_scenarios(
     new_client: Callable[[], BackendClient],
     user_client: Callable[[str], BackendClient],
 ) -> list[GoalResult]:
-    """cache, routing, security, crash-recovery and big-upload."""
+    """cache, routing, security, crash-recovery, big-upload and ci-guard."""
+    if args.scenario == "ci-guard":
+        return ci_guard.run(new_client, store, run_id, ci_guard.from_args(args))
     if args.scenario == "cache":
         config = cache.CacheConfig(
             questions=args.questions,
