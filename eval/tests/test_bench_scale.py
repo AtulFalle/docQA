@@ -257,6 +257,12 @@ def test_retrieval_quantile_reads_prometheus_through_grafana(
         (["query-latency", "--users", "2"], "query_latency"),
         (["spelling", "--documents", "2"], "spelling"),
         (["fairness", "--backlog", "2"], "fairness"),
+        (["cache", "--questions", "2"], "cache"),
+        (["routing", "--questions", "2"], "routing"),
+        (["security"], "security"),
+        (["ci-guard"], "ci_guard"),
+        (["crash-recovery", "--pages", "2"], "resilience.crash_recovery"),
+        (["big-upload", "--size-mib", "1"], "resilience.big_upload"),
     ],
 )
 def test_cli_dispatches_each_scenario(
@@ -284,7 +290,8 @@ def test_cli_dispatches_each_scenario(
 
     monkeypatch.setattr(cli, "ResultsStore", Store)
     monkeypatch.setattr(cli, "_cli", lambda argv: None)
-    monkeypatch.setattr(getattr(cli, scenario), "run", fake_run)
+    module, _, function = scenario.partition(".")
+    monkeypatch.setattr(getattr(cli, module), function or "run", fake_run)
 
     assert cli.main(["--label", "t", *argv]) == 0
     assert ran == [scenario]
