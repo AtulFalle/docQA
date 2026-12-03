@@ -212,17 +212,13 @@ A single model instead of routing: `DOCQA_PROVIDERS__LLM__NAME=ollama` and `DOCQ
 
 ### Benchmarks
 
-Start the stack with `--profile app` and seed it (`make seed`), then run a scenario. Results go to Postgres (`bench.runs`, `bench.results`) and appear on the Grafana **Goal board** and **Live performance** dashboards (http://localhost:3002).
+`docqa-bench` measures every goal of Discussion #179 against the running stack: `large-docs`, `crash-recovery`, `big-upload`, `many-docs`, `fairness`, `query-latency`, `cache`, `routing`, `security` and `spelling`. Results go to Postgres (`bench.runs`, `bench.results`) and appear on the Grafana **Goal board** (http://localhost:3002), which also shows the latest result of every goal. Before benchmarking, set `QUERY_RATE_LIMIT_PER_MINUTE=100000` in `.env`.
 
 ```powershell
-uv run docqa-bench --label local --models fake large-docs      # G1: 100- and 5,000-page PDFs
-uv run docqa-bench --label local --models fake many-docs       # G2: bulk ingest
-uv run docqa-bench --label local --models fake fairness        # G2.3
-uv run docqa-bench --label local --models fake query-latency   # G3: alone and under load
-uv run docqa-bench --label local --models fake spelling        # G8
+uv run docqa-bench --label local --models fake query-latency
 ```
 
-Use `--models real` when the stack runs with the Ollama models, so the two kinds of run are reported apart.
+How to run each scenario, which goals need two runs, and how to read the results: [docs/testing-and-benchmarks.md](docs/testing-and-benchmarks.md).
 
 ## Running tests
 
@@ -271,6 +267,7 @@ Ruff, strict mypy, import-linter boundaries, a coverage ratchet and security sca
 ## Documentation
 
 - [CONTRIBUTING.md](CONTRIBUTING.md): branching, commit style, local setup, PR checklist
+- [docs/testing-and-benchmarks.md](docs/testing-and-benchmarks.md): how to test, run the benchmarks and read the results
 - [docs/engineering/](docs/engineering/README.md): engineering standards for TypeScript, Angular, NestJS and Python
 - [docs/adr/](docs/adr/): architecture decision records, including open decisions (deployment, LLM provider, data residency)
 - [docs/milestones/M0.md](docs/milestones/M0.md): M0 checklist mapped to files

@@ -161,6 +161,26 @@ class ResultsStore:
         ).fetchone()
         return int(row[0]) if row is not None else 0
 
+    def details(self, run_id: str, goal: str) -> dict[str, Any]:
+        """The details recorded for ``goal`` in an earlier run (empty when there are none)."""
+        row = self._conn.execute(
+            "SELECT details FROM bench.results WHERE run_id = %s AND goal = %s", (run_id, goal)
+        ).fetchone()
+        return dict(row[0]) if row is not None and row[0] else {}
+
+    def smallest_corpus_value(self, goal: str, *, max_chunks: int) -> tuple[float, int] | None:
+        """The latest ``goal`` value from a run whose corpus had at most ``max_chunks`` chunks.
+
+        Returns the value and that corpus's chunk count: the baseline G3.3 compares against.
+        """
+        row = self._conn.execute(
+            "SELECT value, (details->>'chunks')::bigint FROM bench.results"
+            " WHERE goal = %s AND value IS NOT NULL AND (details->>'chunks')::bigint <= %s"
+            " ORDER BY recorded_at DESC LIMIT 1",
+            (goal, max_chunks),
+        ).fetchone()
+        return (float(row[0]), int(row[1])) if row is not None else None
+
     def finish_run(self, run_id: str) -> None:
         """Mark the run finished."""
         self._conn.execute("UPDATE bench.runs SET finished_at = now() WHERE id = %s", (run_id,))

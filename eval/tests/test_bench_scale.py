@@ -14,7 +14,7 @@ from docqa_eval.bench.results import GoalResult
 class FakeClient:
     def __init__(self, status: str = "succeeded", answer: Answer | None = None) -> None:
         self.status = status
-        self.answer = answer or Answer(200, 0.01, 0.02, True, 0.0)
+        self.answer = answer or Answer(200, 0.01, 0.02, True, 0.0, first_delta_s=0.015)
         self.uploads = 0
         self.asked: list[str] = []
 
@@ -57,6 +57,9 @@ class FakeStore:
     def samples(self, *args: Any) -> None:
         return None
 
+    def smallest_corpus_value(self, goal: str, *, max_chunks: int) -> None:
+        return None
+
 
 def test_questions_are_deterministic_and_percentiles_work() -> None:
     assert query_latency.questions(3) == query_latency.questions(3)
@@ -65,7 +68,25 @@ def test_questions_are_deterministic_and_percentiles_work() -> None:
     assert query_latency.percentile([float(n) for n in range(1, 101)], 50) == pytest.approx(50.5)
 
 
-def test_many_docs_raises_limits_uploads_everything_and_records_two_goals() -> None:
+class NoSampler:
+    peak_gib = 4.0
+
+    def __enter__(self) -> "NoSampler":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+
+def test_many_docs_raises_limits_uploads_everything_and_records_its_goals(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(many_docs.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(many_docs, "StackSampler", NoSampler)
+    monkeypatch.setattr(many_docs, "oom_killed", list)
+    monkeypatch.setattr(
+        many_docs, "increase", lambda _g, series, **_k: 9.0 if '"embed"' in series else 0.25
+    )
     store = FakeStore()
 
     results = many_docs.run(
@@ -75,8 +96,16 @@ def test_many_docs_raises_limits_uploads_everything_and_records_two_goals() -> N
         many_docs.ManyDocsConfig(count=6, pages=1, uploaders=3),
     )
 
-    assert [r.goal for r in results] == ["G2.2", "G2.2b"]
-    assert results[1].status == "pass"
+    assert [(r.goal, r.status) for r in results] == [
+        ("G2.2", "pass"),
+        ("G2.2b", "pass"),
+        ("G2.1", "fail"),  # 800 chunks, far from 500k
+        ("G2.1a", "pass"),
+        ("G2.1c", "pass"),
+        ("G1.4", "pass"),
+        ("G6.6b", "pass"),
+    ]
+    assert results[5].value == 90.0  # embed 9 s of 10 s
     assert results[0].details["documents"] == 10
     assert store.limits["max_documents"] == 1_000_000
 
@@ -106,16 +135,18 @@ def test_fairness_times_the_other_tenants_job_behind_the_backlog(
     assert store.recorded == results
 
 
-def test_query_latency_records_four_goals(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_query_latency_records_its_goals(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(query_latency.time, "sleep", lambda _s: None)
-    monkeypatch.setattr(query_latency, "retrieval_quantile", lambda *a, **k: 20.0)
+    monkeypatch.setattr(query_latency, "retrieval_quantile", lambda *a, **k: 10.0)
+    monkeypatch.setattr(query_latency, "histogram_ms", lambda *a, **k: 5.0)
     store = FakeStore()
 
     results = query_latency.run(
         FakeClient,  # type: ignore[arg-type]
         store,  # type: ignore[arg-type]
         "run-1",
-        query_latency.QueryConfig(sequential=3, users=2, load_seconds=0.05),
+        query_latency.QueryConfig(sequential=3, users=2, load_seconds=0.05, ingest_docs=3),
+        lambda _user: FakeClient(),  # type: ignore[arg-type,return-value]
     )
 
     assert [(r.goal, r.status) for r in results] == [
@@ -123,14 +154,20 @@ def test_query_latency_records_four_goals(monkeypatch: pytest.MonkeyPatch) -> No
         ("G3.1b", "pass"),
         ("G3.2a", "pass"),
         ("G3.2b", "pass"),
+        ("G2.4", "pass"),
+        ("G3.4", "pass"),
+        ("G3.5", "pass"),
+        ("G3.6", "pass"),
     ]
+    assert results[6].value == 5.0  # 20 ms end to end - 10 retrieval - 5 model
     assert results[3].details["transport_errors"] == 0
 
 
 def test_query_latency_asks_new_questions_each_run(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(query_latency.time, "sleep", lambda _s: None)
     monkeypatch.setattr(query_latency, "retrieval_quantile", lambda *a, **k: 20.0)
-    config = query_latency.QueryConfig(sequential=3, users=1, load_seconds=0.01)
+    monkeypatch.setattr(query_latency, "histogram_ms", lambda *a, **k: 5.0)
+    config = query_latency.QueryConfig(sequential=3, users=1, load_seconds=0.01, ingest_docs=0)
     asked = []
     for run_id in ("run-1", "run-2"):
         client = FakeClient()
@@ -153,6 +190,9 @@ def test_typos_keep_the_first_letter_and_change_each_question() -> None:
 def test_spelling_compares_typo_recall_with_clean_recall(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(spelling.time, "sleep", lambda _s: None)
     monkeypatch.setattr(spelling, "quantile_ms", lambda *a, **k: 0.4)
+    monkeypatch.setattr(
+        spelling, "increase", lambda _g, series, **_k: 8.0 if '"fast"' in series else 0.0
+    )
     clean = {spelling.question_pair(i, random.Random(0))[0] for i in range(4)}
 
     deleted: list[str] = []
@@ -173,10 +213,12 @@ def test_spelling_compares_typo_recall_with_clean_recall(monkeypatch: pytest.Mon
     )
 
     assert [(r.goal, r.value, r.status) for r in results] == [
+        ("G8.3", 0.0, "pass"),
+        ("G8.4", 0.0, "pass"),
         ("G8.1", 25.0, "fail"),
         ("G8.2", 0.4, "pass"),
     ]
-    assert results[0].details["clean_recall_pct"] == 100.0
+    assert results[2].details["clean_recall_pct"] == 100.0
     assert len(deleted) == 4  # a rerun must not find this run's documents
 
 
@@ -215,6 +257,12 @@ def test_retrieval_quantile_reads_prometheus_through_grafana(
         (["query-latency", "--users", "2"], "query_latency"),
         (["spelling", "--documents", "2"], "spelling"),
         (["fairness", "--backlog", "2"], "fairness"),
+        (["cache", "--questions", "2"], "cache"),
+        (["routing", "--questions", "2"], "routing"),
+        (["security"], "security"),
+        (["ci-guard"], "ci_guard"),
+        (["crash-recovery", "--pages", "2"], "resilience.crash_recovery"),
+        (["big-upload", "--size-mib", "1"], "resilience.big_upload"),
     ],
 )
 def test_cli_dispatches_each_scenario(
@@ -242,7 +290,8 @@ def test_cli_dispatches_each_scenario(
 
     monkeypatch.setattr(cli, "ResultsStore", Store)
     monkeypatch.setattr(cli, "_cli", lambda argv: None)
-    monkeypatch.setattr(getattr(cli, scenario), "run", fake_run)
+    module, _, function = scenario.partition(".")
+    monkeypatch.setattr(getattr(cli, module), function or "run", fake_run)
 
     assert cli.main(["--label", "t", *argv]) == 0
     assert ran == [scenario]

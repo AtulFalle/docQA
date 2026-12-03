@@ -14,6 +14,7 @@ record progress.
 
 import asyncio
 import contextlib
+import time
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
@@ -46,6 +47,28 @@ _flagged_chunks = get_meter("docqa.workers").create_counter(
     "docqa.ingest.chunks.flagged",
     unit="{chunk}",
     description="Chunks rated high injection risk at ingest and excluded from retrieval.",
+)
+
+# Seconds per page batch and stage (extract, chunk, screen, embed, store): the embedder's share
+# of ingest time (G1.4) and the cost of L3 screening (G6.6) on the Goal board.
+_stage_duration = get_meter("docqa.workers").create_histogram(
+    "docqa.ingest.stage.duration",
+    unit="s",
+    description="Time of one ingest stage for one page batch.",
+    explicit_bucket_boundaries_advisory=(
+        0.001,
+        0.005,
+        0.01,
+        0.05,
+        0.1,
+        0.25,
+        0.5,
+        1,
+        2.5,
+        5,
+        10,
+        30,
+    ),
 )
 
 REJECTED = "DocumentRejected"
@@ -224,11 +247,13 @@ class IngestActivities:
         deps = self._deps
         ctx = await deps.versions.context(*_ids(batch.params))
         path = await self._local_copy(ctx, batch.prepared.object_key)
+        stage = _StageClock()
         source = open_pages(path, batch.prepared.media_type)
         try:
             pages = source.read(batch.first_page, batch.last_page)
         finally:
             source.close()
+        stage.done("extract")
         document = Document(
             id=ctx.document_id,
             tenant_id=ctx.tenant_id,
@@ -240,15 +265,25 @@ class IngestActivities:
             document, pages, first_ordinal=batch.first_ordinal, headings=tuple(batch.headings)
         )
         self._check_chunks(ctx, chunked.next_ordinal)
+        stage.done("chunk")
         chunks = (
             await _screened(chunked.chunks, pages, deps.classifier)
             if deps.settings.screen_chunks
             else chunked.chunks
         )
+        stage.done("screen")
         vectors = await deps.embedder.embed_documents([embedding_text(c) for c in chunks])
+        stage.done("embed")
         activity.heartbeat(batch.last_page)
         await deps.versions.save_chunks(ctx, chunks, deps.chunker.version)
         await (await self._qdrant()).upsert(chunks, vectors)
+        stage.done("store")
+        log.info(
+            "ingest.batch_indexed",
+            document_id=str(ctx.document_id),
+            first_page=batch.first_page,
+            last_page=batch.last_page,
+        )
         await deps.versions.progress(
             ctx,
             uuid.UUID(batch.params.job_id),
@@ -326,6 +361,18 @@ def _check_file(ctx: VersionContext, size_bytes: int, sha256: str) -> None:
         raise DocumentRejectedError(
             RejectionReason.HASH_MISMATCH, "the file's SHA-256 differs from the declared one"
         )
+
+
+class _StageClock:
+    """Records the time since the previous stage ended into ``docqa.ingest.stage.duration``."""
+
+    def __init__(self) -> None:
+        self._last = time.perf_counter()
+
+    def done(self, stage: str) -> None:
+        now = time.perf_counter()
+        _stage_duration.record(now - self._last, {"stage": stage})
+        self._last = now
 
 
 async def _screened(

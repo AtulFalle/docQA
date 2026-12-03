@@ -130,6 +130,7 @@ def _measure(
         load_seconds=config.load_seconds,
         grafana=config.grafana,
         salt=str(attempt),
+        ingest_docs=0,
     )
     results = {r.goal: r for r in query_latency.run(new_client, store, run_id, query)}
     p95 = results["G3.1b"]

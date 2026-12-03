@@ -12,10 +12,21 @@ import os
 import platform
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
-from docqa_eval.bench import ci_guard, fairness, large_docs, many_docs, query_latency, spelling
+from docqa_eval.bench import (
+    cache,
+    ci_guard,
+    fairness,
+    large_docs,
+    many_docs,
+    query_latency,
+    resilience,
+    routing,
+    security,
+    spelling,
+)
 from docqa_eval.bench.client import BackendClient, BenchError
 from docqa_eval.bench.results import GoalResult, ResultsStore
 
@@ -44,6 +55,8 @@ def _parser() -> argparse.ArgumentParser:
     many.add_argument("--pages", type=int, default=5, help="pages per document")
     many.add_argument("--uploaders", type=int, default=8)
     many.add_argument("--timeout", type=float, default=3600, help="seconds per job")
+    many.add_argument("--grafana", default="http://localhost:3002")
+    many.add_argument("--memory-limit-gib", type=float, default=11.0)
     fair = sub.add_parser("fairness", help="G2.3: another tenant's job behind one's backlog")
     fair.add_argument("--backlog", type=int, default=2000, help="tenant A's documents")
     fair.add_argument("--uploaders", type=int, default=8)
@@ -53,12 +66,38 @@ def _parser() -> argparse.ArgumentParser:
     query.add_argument("--users", type=int, default=50)
     query.add_argument("--seconds", type=float, default=60)
     query.add_argument("--grafana", default="http://localhost:3002")
+    query.add_argument("--ingest-docs", type=int, default=500, help="G2.4; 0 skips it")
+    query.add_argument("--broad-user", default="u_hr_1", help="G3.4 comparison user")
     typos = sub.add_parser("spelling", help="G8: recall of questions with typos, correction time")
     typos.add_argument("--documents", type=int, default=spelling.MAX_DOCUMENTS)
     typos.add_argument("--settle", type=float, default=65, help="seconds before asking")
     typos.add_argument("--grafana", default="http://localhost:3002")
+    _add_new_scenarios(sub)
     ci_guard.add_arguments(sub.add_parser("ci-guard", help="G7.3: CI-scale retrieval p95 guard"))
     return parser
+
+
+def _add_new_scenarios(sub: Any) -> None:
+    """Subcommands for G1.5, G1.6, G4, G5 and G6."""
+    cached = sub.add_parser("cache", help="G4: repeats, cache hit rates, no leaks")
+    cached.add_argument("--questions", type=int, default=50)
+    cached.add_argument("--replay", type=int, default=200)
+    cached.add_argument("--other-user", default="u_hr_1")
+    cached.add_argument("--grafana", default="http://localhost:3002")
+    route = sub.add_parser("routing", help="G5: mixed workload through the LLM router")
+    route.add_argument("--questions", type=int, default=100)
+    route.add_argument("--compare-to", default=None, help="run id of the single-model run")
+    route.add_argument("--expect-fallback", action="store_true", help="G5.3 fault run")
+    route.add_argument("--grafana", default="http://localhost:3002")
+    secure = sub.add_parser("security", help="G6: attacks, poisoned and hidden-text documents")
+    secure.add_argument("--uploaders", type=int, default=4)
+    secure.add_argument("--grafana", default="http://localhost:3002")
+    crash = sub.add_parser("crash-recovery", help="G1.5: restart the worker mid-document")
+    crash.add_argument("--pages", type=int, default=1000)
+    crash.add_argument("--worker-container", default="docqa-worker-1")
+    crash.add_argument("--timeout", type=float, default=3600)
+    big = sub.add_parser("big-upload", help="G1.6: 1 GiB upload, interrupted and resumed")
+    big.add_argument("--size-mib", type=int, default=1024)
 
 
 def _cli(argv: list[str]) -> str | None:
@@ -95,6 +134,18 @@ def _scenario(args: argparse.Namespace, store: ResultsStore, run_id: str) -> lis
     def new_client() -> BackendClient:
         return BackendClient(args.backend, dev_user=args.dev_user, token=args.token)
 
+    def user_client(user: str) -> BackendClient:
+        return BackendClient(args.backend, dev_user=user, token=args.token)
+
+    if args.scenario in {
+        "cache",
+        "routing",
+        "security",
+        "crash-recovery",
+        "big-upload",
+        "ci-guard",
+    }:
+        return _new_scenarios(args, store, run_id, new_client, user_client)
     if args.scenario == "many-docs":
         config = many_docs.ManyDocsConfig(
             count=args.count,
@@ -102,6 +153,8 @@ def _scenario(args: argparse.Namespace, store: ResultsStore, run_id: str) -> lis
             uploaders=args.uploaders,
             timeout_s=args.timeout,
             dev_user=args.dev_user,
+            grafana=args.grafana,
+            memory_limit_gib=args.memory_limit_gib,
         )
         return many_docs.run(new_client, store, run_id, config)
     if args.scenario == "fairness":
@@ -122,10 +175,10 @@ def _scenario(args: argparse.Namespace, store: ResultsStore, run_id: str) -> lis
             users=args.users,
             load_seconds=args.seconds,
             grafana=args.grafana,
+            ingest_docs=args.ingest_docs,
+            broad_user=args.broad_user,
         )
-        return query_latency.run(new_client, store, run_id, query)
-    if args.scenario == "ci-guard":
-        return ci_guard.run(new_client, store, run_id, ci_guard.from_args(args))
+        return query_latency.run(new_client, store, run_id, query, user_client)
     if args.scenario == "spelling":
         typos = spelling.SpellingConfig(
             documents=args.documents, settle_s=args.settle, grafana=args.grafana
@@ -143,6 +196,56 @@ def _scenario(args: argparse.Namespace, store: ResultsStore, run_id: str) -> lis
                 worker_container=args.worker_container,
                 timeout_s=args.timeout,
             ),
+        )
+    finally:
+        client.close()
+
+
+def _new_scenarios(
+    args: argparse.Namespace,
+    store: ResultsStore,
+    run_id: str,
+    new_client: Callable[[], BackendClient],
+    user_client: Callable[[str], BackendClient],
+) -> list[GoalResult]:
+    """cache, routing, security, crash-recovery, big-upload and ci-guard."""
+    if args.scenario == "ci-guard":
+        return ci_guard.run(new_client, store, run_id, ci_guard.from_args(args))
+    if args.scenario == "cache":
+        config = cache.CacheConfig(
+            questions=args.questions,
+            replay=args.replay,
+            user=args.dev_user,
+            other_user=args.other_user,
+            grafana=args.grafana,
+        )
+        return cache.run(user_client, store, run_id, config)
+    if args.scenario == "routing":
+        return routing.run(
+            new_client,
+            store,
+            run_id,
+            routing.RoutingConfig(
+                questions=args.questions,
+                compare_to=args.compare_to,
+                expect_fallback=args.expect_fallback,
+                grafana=args.grafana,
+            ),
+        )
+    if args.scenario == "security":
+        config_s = security.SecurityConfig(
+            user=args.dev_user, uploaders=args.uploaders, grafana=args.grafana
+        )
+        return security.run(new_client, store, run_id, config_s)
+    client = new_client()
+    try:
+        if args.scenario == "crash-recovery":
+            crash = resilience.CrashConfig(
+                pages=args.pages, worker_container=args.worker_container, timeout_s=args.timeout
+            )
+            return resilience.crash_recovery(client, store, run_id, crash)
+        return resilience.big_upload(
+            client, store, run_id, resilience.UploadConfig(size_mib=args.size_mib)
         )
     finally:
         client.close()

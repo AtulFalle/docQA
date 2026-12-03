@@ -9,7 +9,11 @@ recall@5. Records:
 
 - G8.1 typo recall ≥ 95 % of clean recall. For the uncorrected baseline, run it once more with
   ``DOCQA_RETRIEVAL__SPELLING=false`` on ai-api;
-- G8.2 spelling correction p95 ≤ 2 ms (``docqa.spelling.duration``, from Prometheus).
+- G8.2 spelling correction p95 ≤ 2 ms (``docqa.spelling.duration``, from Prometheus);
+- G8.3 correctly spelt names and domain terms "corrected" ≤ 2 %: questions about the topic
+  words and about people's names, counted by ``docqa.spelling.corrected``;
+- G8.4 questions that took the LLM rewrite (slow path) ≤ 10 % of the clean and misspelt
+  questions (``docqa.retrieval.path``; needs ``DOCQA_ANSWERING__REWRITE_WEAK=true``).
 """
 
 import random
@@ -19,7 +23,7 @@ from dataclasses import dataclass
 
 from docqa_eval.bench.client import BackendClient
 from docqa_eval.bench.corpus import make_text
-from docqa_eval.bench.prometheus import quantile_ms
+from docqa_eval.bench.prometheus import increase, quantile_ms
 from docqa_eval.bench.results import GoalResult, ResultsStore
 
 _TOPICS = (
@@ -32,6 +36,32 @@ _TOPICS = (
 TOPICS = tuple(_TOPICS.split())
 MAX_DOCUMENTS = len(TOPICS) // 2
 _LETTERS = "abcdefghijklmnopqrstuvwxyz"
+
+# Correct names and terms that are rare in English: what a spelling corrector must leave alone.
+NAMES = (
+    "Priya Sharma",
+    "Okonkwo",
+    "Zbigniew",
+    "Nguyen",
+    "Siobhan",
+    "Xiaoming",
+    "Aoife",
+    "Tchaikovsky",
+    "Kubernetes",
+    "PostgreSQL",
+    "Qdrant",
+    "Grafana",
+    "OAuth",
+    "Jenkins",
+    "Ljubljana",
+    "Reykjavik",
+    "Szczecin",
+    "Ouagadougou",
+    "Mbappe",
+    "Kowalczyk",
+)
+_CORRECTED = 'docqa_spelling_corrected_total{service_name="docqa-ai-api"}'
+_PATH = 'docqa_retrieval_path_total{{service_name="docqa-ai-api",path="{path}"}}'
 
 # Metrics reach Prometheus late: 10 s OTLP export, then the scrape (over 30 s seen on the stack).
 EXPORT_LAG_S = 60
@@ -116,6 +146,11 @@ def run(
     for i in range(WARM_UP_QUESTIONS):
         client.ask(f"warm-up question {i} for {run_id}")
     time.sleep(EXPORT_LAG_S)
+    terms = [*NAMES, *(word for i in range(count) for word in topics(i))]
+    terms_started = time.time()
+    for term in terms:
+        client.ask(f"What do the rules say about {term}?")
+    time.sleep(EXPORT_LAG_S)  # the terms' corrections land before the misspelt questions start
     started = time.time()
     clean = _recall(client, [(c, u.document_id) for (c, _), u in zip(pairs, uploads, strict=True)])
     typos = _recall(client, [(t, u.document_id) for (_, t), u in zip(pairs, uploads, strict=True)])
@@ -133,7 +168,31 @@ def run(
     p95 = quantile_ms(
         config.grafana, "docqa_spelling_duration_seconds", 0.95, window_s=now - started, at=now
     )
+    corrected = increase(config.grafana, _CORRECTED, window_s=started - terms_started, at=started)
+    paths = {
+        path: increase(config.grafana, _PATH.format(path=path), window_s=now - started, at=now)
+        for path in ("fast", "rewrite")
+    }
+    asked = sum(paths.values())
     results = [
+        GoalResult(
+            "G8.3",
+            "correct names and terms changed",
+            round(corrected / len(terms) * 100, 1),
+            "%",
+            "<=",
+            2,
+            {"terms": len(terms), "corrected": int(corrected)},
+        ),
+        GoalResult(
+            "G8.4",
+            "questions taking the LLM rewrite",
+            round(paths["rewrite"] / asked * 100, 1) if asked else None,
+            "%",
+            "<=",
+            10,
+            {k: int(v) for k, v in paths.items()},
+        ),
         GoalResult(
             "G8.1",
             "typo recall vs clean recall",

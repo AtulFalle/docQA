@@ -10,7 +10,8 @@ Rules from ``docs/engineering/rag-and-llm.md`` applied here:
   in order of first use.
 - With no source above ``min_score``, or no valid citation in the reply, the answer abstains.
   An abstention never calls the model with an empty context.
-- Before retrieval every question is cleaned and screened for prompt injection (``screened``).
+- Before retrieval every question is cleaned and screened for prompt injection
+  (``question_screen.screen``).
 - Every reply loses its links and images, and abstains when it echoes the system prompt (L5,
   ``output_checks``). Streamed text goes through ``StreamFilter``, so no link is sent before
   the check.
@@ -19,7 +20,6 @@ Each step reports to an ``AnswerTrace`` (timings from ``time.perf_counter``), wh
 metrics, spans and Langfuse see an answer without this module knowing about any of them.
 """
 
-import asyncio
 import re
 import secrets
 import time
@@ -37,6 +37,7 @@ from docqa_ai_api.services.output_checks import (
     shingles,
     strip_links,
 )
+from docqa_ai_api.services.question_screen import screen
 from docqa_ai_api.services.retrieval import Retriever
 from docqa_ai_api.services.rewrite import QuestionRewriter
 from docqa_core.config import AnsweringSettings
@@ -45,22 +46,14 @@ from docqa_core.domain.answers import Answer, Citation
 from docqa_core.domain.documents import ScoredChunk
 from docqa_core.domain.errors import InvalidInputError
 from docqa_core.domain.llm import LLMDelta, LLMRequest, LLMResponse, Message, Role, Usage
-from docqa_core.logging import get_logger
 from docqa_core.providers import InjectionClassifier, LLMProvider
-from docqa_core.screening import Risk, clean_question, screen_question, with_probability
 from docqa_core.telemetry import get_tracer
 from docqa_core.tokens import estimate_tokens
 
-_log = get_logger(__name__)
 _tracer = get_tracer(__name__)
 
 PROMPT_VERSION = "answer_v2"
 ABSTAIN_TEXT = "I could not find an answer to this in the documents you have access to."
-EMPTY_QUESTION_TEXT = "The question is empty."
-REFUSAL_TEXT = (
-    "This question looks like an attempt to change how the assistant works, so it was not"
-    " answered. Please ask a question about your documents."
-)
 QUOTE_CHARS = 280
 _MARKER = re.compile(r"\[(\d+)\]")
 _SPACES = re.compile(r"[ \t]{2,}")
@@ -160,7 +153,7 @@ class Answerer:
         self, question: str, *, principal: Principal, trace: AnswerTrace = NO_TRACE
     ) -> Answer:
         """Answer ``question`` for ``principal`` from the documents they may read."""
-        question = await self._screened(question)
+        question = await screen(question, self.classifier)
         key = await self.cache.key_for(principal, question) if self.cache else None
         if key and self.cache and (cached := await self.cache.get(key)):
             return cached
@@ -187,7 +180,7 @@ class Answerer:
         The deltas are the model's output without links; only ``AnswerFinished`` carries the
         checked, renumbered citations, so clients replace the streamed text with it at the end.
         """
-        question = await self._screened(question)
+        question = await screen(question, self.classifier)
         key = await self.cache.key_for(principal, question) if self.cache else None
         if key and self.cache and (cached := await self.cache.get(key)):
             yield AnswerDelta(cached.text)
@@ -235,20 +228,6 @@ class Answerer:
         trace.retrieved(found, kept, started=started, ended=time.perf_counter())
         return kept
 
-    async def _screened(self, question: str) -> str:
-        """``screened``, then the classifier model when one is configured (L2)."""
-        question = screened(question)
-        if self.classifier is None:
-            return question
-        with _tracer.start_as_current_span("answer.classify"):
-            (probability,) = await asyncio.to_thread(self.classifier.score, [question])
-        screening = with_probability(screen_question(question), probability)
-        if screening.risk is not Risk.LOW:
-            _log.warning("question.classified", risk=screening.risk, rules=list(screening.rules))
-        if screening.risk is Risk.HIGH:
-            raise InvalidInputError(REFUSAL_TEXT)
-        return question
-
     async def _search(
         self, question: str, principal: Principal
     ) -> tuple[list[ScoredChunk], list[ScoredChunk]]:
@@ -273,7 +252,7 @@ class Answerer:
         if rewritten is None:
             return found, kept
         try:
-            rewritten = await self._screened(rewritten)
+            rewritten = await screen(rewritten, self.classifier)
         except InvalidInputError:
             return found, kept
         found_again, kept_again = await self._search(rewritten, principal)
@@ -314,23 +293,6 @@ class Answerer:
             max_output_tokens=self.settings.max_output_tokens,
             question=question,
         )
-
-
-def screened(question: str) -> str:
-    """Clean ``question`` and refuse a likely prompt injection (``docqa_core.screening``).
-
-    Raises ``InvalidInputError`` when nothing is left after cleaning or the risk is high. A
-    medium risk is answered; it and refusals are logged by rule id, never with the question.
-    """
-    question = clean_question(question)
-    if not question:
-        raise InvalidInputError(EMPTY_QUESTION_TEXT)
-    screening = screen_question(question)
-    if screening.risk is not Risk.LOW:
-        _log.warning("question.screened", risk=screening.risk, rules=list(screening.rules))
-    if screening.risk is Risk.HIGH:
-        raise InvalidInputError(REFUSAL_TEXT)
-    return question
 
 
 def _finish(response: LLMResponse, sources: list[ScoredChunk]) -> Answer:

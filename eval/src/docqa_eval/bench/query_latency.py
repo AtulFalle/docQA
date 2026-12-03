@@ -6,7 +6,15 @@ alone. Records:
 
 - G3.1a / G3.1b retrieval p50 ≤ 100 ms and p95 ≤ 300 ms, one user asking in sequence;
 - G3.2a retrieval p95 ≤ 500 ms with ``users`` concurrent users;
-- G3.2b error rate < 0.1 % under that load.
+- G3.2b error rate < 0.1 % under that load;
+- G2.4 retrieval p95 under the same load while ``ingest_docs`` documents ingest ≤ 1.5x G3.2a;
+- G3.3 retrieval p95 ≤ 2x the p95 of the latest run on a corpus of at most 20k chunks (recorded
+  once such a baseline run exists and this corpus is larger);
+- G3.4 retrieval p95 of the seeded user (tenant-wide documents only) ≤ 1.5x that of
+  ``broad_user``, who also reads group documents;
+- G3.5 our own overhead p95 ≤ 50 ms: client p95 minus retrieval p95 minus model p95 (an upper
+  bound, from the one-user phase);
+- G3.6 time to first answer text p95 ≤ 600 ms, as the client sees it (fake LLM).
 
 The corpus size at the time of the run is stored in the details, so runs at 10k, 100k and
 500k chunks line up on the Goal board's corpus-size panel (G3.3).
@@ -28,7 +36,8 @@ from typing import Any
 
 from docqa_eval.bench.client import Answer, BackendClient
 from docqa_eval.bench.corpus import WORDS
-from docqa_eval.bench.prometheus import retrieval_quantile
+from docqa_eval.bench.many_docs import upload_shard
+from docqa_eval.bench.prometheus import histogram_ms, retrieval_quantile
 from docqa_eval.bench.results import GoalResult, ResultsStore
 
 HTTP_OK = 200
@@ -68,6 +77,10 @@ class QueryConfig:
     users: int = 50
     load_seconds: float = 60.0
     grafana: str = "http://localhost:3002"
+    ingest_docs: int = 500
+    uploaders: int = 4
+    broad_user: str = "u_hr_1"
+    baseline_max_chunks: int = 20_000
     salt: str = ""
     """Added to the run id to seed the questions: a repeat in one run starts with a cold cache."""
 
@@ -139,16 +152,52 @@ def _client_ms(result: LoadResult) -> dict[str, Any]:
     }
 
 
+def _while_ingesting(
+    new_client: Callable[[], BackendClient], run_id: str, config: QueryConfig, seed: int
+) -> LoadResult:
+    """The load phase again, while ``ingest_docs`` small documents upload and ingest."""
+
+    def ingest() -> None:
+        shards = [range(i, config.ingest_docs, config.uploaders) for i in range(config.uploaders)]
+
+        def one(indexes: range) -> None:
+            client = new_client()
+            try:
+                upload_shard(client, f"{run_id}-g24", 1, indexes)
+            finally:
+                client.close()
+
+        with ThreadPoolExecutor(max_workers=config.uploaders) as executor:
+            list(executor.map(one, shards))
+
+    uploader = threading.Thread(target=ingest, daemon=True)
+    uploader.start()
+    time.sleep(5)  # let ingestion get going before measuring
+    loaded = concurrent(new_client, config.users, config.load_seconds, seed=seed)
+    uploader.join(timeout=1)
+    return loaded
+
+
+def _ratio(value: float | None, base: float | None) -> float | None:
+    return round(value / base, 2) if value is not None and base else None
+
+
 def run(
     new_client: Callable[[], BackendClient],
     store: ResultsStore,
     run_id: str,
     config: QueryConfig,
+    user_client: Callable[[str], BackendClient] | None = None,
 ) -> list[GoalResult]:
-    """Run G3.1 alone, then G3.2 under load; record every goal and return the results."""
+    """Run the one-user, load, ingest and access phases; record every goal and return them."""
     corpus = store.corpus_size()
     seed = zlib.crc32((run_id + config.salt).encode())
     alone = sequential(new_client(), questions(config.sequential, seed=seed))
+    broad = (
+        sequential(user_client(config.broad_user), questions(config.sequential, seed=seed + 7))
+        if user_client
+        else None
+    )
 
     def server(q: float, phase: LoadResult) -> float | None:
         # Samples are stamped when they reach Prometheus, up to EXPORT_LAG_S after the phase.
@@ -159,6 +208,10 @@ def run(
     time.sleep(EXPORT_LAG_S)  # the alone phase's window must not reach into the load
     loaded = concurrent(new_client, config.users, config.load_seconds, seed=seed + 1)
     time.sleep(EXPORT_LAG_S)
+    ingesting = (
+        _while_ingesting(new_client, run_id, config, seed + 2) if config.ingest_docs else None
+    )
+    time.sleep(EXPORT_LAG_S)
     load_details = {**corpus, **_client_ms(loaded), "users": config.users}
     store.samples(
         run_id,
@@ -167,17 +220,17 @@ def run(
         [(datetime.fromtimestamp(a.started_at, UTC), a.total_s * 1000) for a in loaded.answers],
     )
     error_rate = loaded.errors / len(loaded.answers) * 100 if loaded.answers else None
+    alone_p95 = server(0.95, alone)
+    loaded_p95 = server(0.95, loaded)
     results = [
         GoalResult(
             "G3.1a", "retrieval p50, one user", server(0.5, alone), "ms", "<=", 100, alone_details
         ),
-        GoalResult(
-            "G3.1b", "retrieval p95, one user", server(0.95, alone), "ms", "<=", 300, alone_details
-        ),
+        GoalResult("G3.1b", "retrieval p95, one user", alone_p95, "ms", "<=", 300, alone_details),
         GoalResult(
             "G3.2a",
             f"retrieval p95, {config.users} users",
-            server(0.95, loaded),
+            loaded_p95,
             "ms",
             "<=",
             500,
@@ -186,7 +239,113 @@ def run(
         GoalResult(
             "G3.2b", f"error rate, {config.users} users", error_rate, "%", "<=", 0.1, load_details
         ),
+        *_extra_goals(
+            store,
+            config,
+            _Measured(corpus, alone, alone_p95, loaded_p95, ingesting, broad),
+            server,
+        ),
     ]
     for result in results:
         store.record(run_id, result)
+    return results
+
+
+@dataclass(frozen=True)
+class _Measured:
+    """What the phases measured, for the goals beyond G3.1-G3.2."""
+
+    corpus: dict[str, int]
+    alone: LoadResult
+    alone_p95: float | None
+    loaded_p95: float | None
+    ingesting: LoadResult | None
+    broad: LoadResult | None
+
+
+def _extra_goals(
+    store: ResultsStore,
+    config: QueryConfig,
+    m: _Measured,
+    server: Callable[[float, LoadResult], float | None],
+) -> list[GoalResult]:
+    """G2.4, G3.3-G3.6."""
+    corpus, alone, alone_p95, loaded_p95 = m.corpus, m.alone, m.alone_p95, m.loaded_p95
+    ingesting, broad = m.ingesting, m.broad
+    results: list[GoalResult] = []
+    if ingesting is not None:
+        busy_p95 = server(0.95, ingesting)
+        results.append(
+            GoalResult(
+                "G2.4",
+                "retrieval p95 during ingest / idle",
+                _ratio(busy_p95, loaded_p95),
+                "x",
+                "<=",
+                1.5,
+                {"idle_p95_ms": loaded_p95, "ingesting_p95_ms": busy_p95, **_client_ms(ingesting)},
+            )
+        )
+    baseline = store.smallest_corpus_value("G3.1b", max_chunks=config.baseline_max_chunks)
+    if baseline is not None and corpus["chunks"] > config.baseline_max_chunks:
+        results.append(
+            GoalResult(
+                "G3.3",
+                "retrieval p95 at this corpus / small corpus",
+                _ratio(alone_p95, baseline[0]),
+                "x",
+                "<=",
+                2,
+                {**corpus, "baseline_p95_ms": baseline[0], "baseline_chunks": baseline[1]},
+            )
+        )
+    if broad is not None:
+        broad_p95 = server(0.95, broad)
+        results.append(
+            GoalResult(
+                "G3.4",
+                "retrieval p95, restricted / broad user",
+                _ratio(alone_p95, broad_p95),
+                "x",
+                "<=",
+                1.5,
+                {"restricted_p95_ms": alone_p95, "broad_p95_ms": broad_p95},
+            )
+        )
+    window_s, at = alone.ended - alone.started, alone.ended
+    llm_p95 = histogram_ms(
+        config.grafana,
+        "docqa_llm_duration_seconds",
+        0.95,
+        window_s=window_s,
+        at=at,
+        labels='service_name="docqa-ai-api"',
+    )
+    client_p95 = _client_ms(alone)["client_p95_ms"]
+    overhead = (
+        round(client_p95 - alone_p95 - llm_p95, 1)
+        if alone_p95 is not None and llm_p95 is not None
+        else None
+    )
+    first = [a.first_delta_s * 1000 for a in alone.answers if a.first_delta_s is not None]
+    results += [
+        GoalResult(
+            "G3.5",
+            "overhead outside retrieval and model, p95",
+            overhead,
+            "ms",
+            "<=",
+            50,
+            {"client_p95_ms": client_p95, "retrieval_p95_ms": alone_p95, "llm_p95_ms": llm_p95},
+        ),
+        GoalResult(
+            "G3.6",
+            "time to first answer text p95",
+            percentile(first, 95),
+            "ms",
+            "<=",
+            600,
+            {"questions": len(first)},
+        ),
+    ]
     return results
