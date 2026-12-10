@@ -75,7 +75,7 @@ def test_openai_compat_providers_register_and_satisfy_the_protocols():
 
 async def test_openai_compat_llm_generate_sends_a_chat_completion_and_maps_usage():
     recorder = Recorder(completion("Twenty days [1]"))
-    llm = OpenAICompatLLM(model="qwen", http=mock_http(recorder))
+    llm = OpenAICompatLLM(model="qwen", http=mock_http(recorder, label="openai_compat"))
 
     response = await llm.generate(REQUEST)
 

@@ -185,3 +185,41 @@ def test_the_default_server_is_the_local_vllm_port():
 def test_an_invalid_connection_is_a_config_error():
     with pytest.raises(ConfigError):
         VLLMLLM(connection={"base_url": "http://gpu:8000/v1", "max_retries": 99})
+
+
+async def test_usage_names_vllm_as_the_provider():
+    response = await llm_for(FakeVLLM("qwen")).generate(request())
+
+    assert response.usage.provider == "vllm"
+    assert response.usage.model == "qwen"
+
+
+def embed_reply(count: int) -> httpx.Response:
+    data = [{"index": i, "embedding": [0.1, 0.2, 0.3]} for i in range(count)]
+    return httpx.Response(200, json={"data": data})
+
+
+async def test_ingest_batches_carry_the_document_priority_and_questions_do_not():
+    recorder = Recorder(embed_reply(2), embed_reply(1))
+    embedder = VLLMEmbedder(dimension=3, document_priority=10, http=mock_http(recorder))
+
+    await embedder.embed_documents(["leave policy", "notice period"])
+    await embedder.embed_query("leave days")
+
+    ingest, question = recorder.bodies()
+    assert ingest["priority"] == 10
+    assert "priority" not in question
+
+
+async def test_no_priority_is_sent_by_default():
+    recorder = Recorder(embed_reply(1))
+    embedder = VLLMEmbedder(dimension=3, http=mock_http(recorder))
+
+    await embedder.embed_documents(["leave policy"])
+
+    assert "priority" not in recorder.bodies()[0]
+
+
+def test_a_negative_document_priority_is_a_config_error():
+    with pytest.raises(ConfigError, match="document_priority"):
+        VLLMEmbedder(document_priority=-1)
