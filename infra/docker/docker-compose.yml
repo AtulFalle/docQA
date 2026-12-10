@@ -190,10 +190,116 @@ services:
       - ../grafana/provisioning/datasources/docqa.yaml:/otel-lgtm/grafana/conf/provisioning/datasources/docqa.yaml:ro
       - ../grafana/provisioning/dashboards/docqa.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/docqa.yaml:ro
       - ../grafana/dashboards:/otel-lgtm/docqa-dashboards:ro
+      # The image's Prometheus config plus a scrape job for the vLLM servers.
+      - ../prometheus/prometheus.yaml:/otel-lgtm/prometheus.yaml:ro
     ports:
       - '3002:3000' # Grafana UI (host 3002; 3000 is the NestJS backend)
       - '4317:4317' # OTLP gRPC
       - '4318:4318' # OTLP HTTP
+
+  # ---------------------------------------------------------------------------
+  # Model servers (`--profile vllm`): vLLM, the production LLM server (ADR 0003, Discussion
+  # #206). Needs an NVIDIA GPU (compute capability 8.0+; on Windows, Docker Desktop with WSL2
+  # and GPU support). Every setting is an environment variable, so the same file serves the 4 GB
+  # dev laptop and a bigger GPU box; see README "Serving models with vLLM". Not started by
+  # default: Ollama stays the laptop default.
+  # ---------------------------------------------------------------------------
+  vllm:
+    profiles: ['vllm']
+    image: vllm/vllm-openai:v0.35.0
+    # A shell so VLLM_EXTRA_ARGS can add any flag (--enforce-eager, --speculative-config, ...).
+    entrypoint: ['sh', '-c']
+    command:
+      - >-
+        exec vllm serve "$${VLLM_MODEL}"
+        --served-model-name "$${VLLM_SERVED_NAME}"
+        --max-model-len "$${VLLM_MAX_MODEL_LEN}"
+        --gpu-memory-utilization "$${VLLM_GPU_MEMORY_UTILIZATION}"
+        --max-num-seqs "$${VLLM_MAX_NUM_SEQS}"
+        --api-key "$${VLLM_API_KEY}"
+        $${VLLM_EXTRA_ARGS}
+    environment:
+      # Defaults fit the 4 GB RTX 3050 laptop: a 3B model in 4-bit AWQ, 4k context, 8 sequences.
+      VLLM_MODEL: ${VLLM_MODEL:-Qwen/Qwen2.5-3B-Instruct-AWQ}
+      VLLM_SERVED_NAME: ${VLLM_SERVED_NAME:-qwen2.5-3b}
+      VLLM_MAX_MODEL_LEN: ${VLLM_MAX_MODEL_LEN:-4096}
+      VLLM_GPU_MEMORY_UTILIZATION: ${VLLM_GPU_MEMORY_UTILIZATION:-0.85}
+      VLLM_MAX_NUM_SEQS: ${VLLM_MAX_NUM_SEQS:-8}
+      VLLM_API_KEY: ${VLLM_API_KEY:-docqa-local-vllm}
+      VLLM_EXTRA_ARGS: ${VLLM_EXTRA_ARGS:-}
+      # Only for gated models; the defaults need none.
+      HF_TOKEN: ${HF_TOKEN:-}
+    volumes:
+      # Downloaded weights survive restarts.
+      - hf_cache:/root/.cache/huggingface
+    ipc: host
+    ports:
+      - '8010:8000' # OpenAI-compatible API (/v1, needs the API key) and /metrics
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      # The first start downloads the weights and captures CUDA graphs.
+      start_period: 15m
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  # The embedding model on vLLM's pooling runner (`--profile vllm-embed`). It shares the GPU with
+  # `vllm`, so give each a share that adds up to under 1.0 (each counts the whole card), and
+  # start this one first. Not for the 4 GB laptop: there the embedder stays on Ollama.
+  vllm-embed:
+    profiles: ['vllm-embed']
+    image: vllm/vllm-openai:v0.35.0
+    entrypoint: ['sh', '-c']
+    command:
+      - >-
+        exec vllm serve "$${VLLM_EMBED_MODEL}"
+        --served-model-name "$${VLLM_EMBED_SERVED_NAME}"
+        --runner pooling
+        --max-model-len "$${VLLM_EMBED_MAX_MODEL_LEN}"
+        --gpu-memory-utilization "$${VLLM_EMBED_GPU_MEMORY_UTILIZATION}"
+        --api-key "$${VLLM_API_KEY}"
+        $${VLLM_EMBED_EXTRA_ARGS}
+    environment:
+      VLLM_EMBED_MODEL: ${VLLM_EMBED_MODEL:-nomic-ai/nomic-embed-text-v1.5}
+      VLLM_EMBED_SERVED_NAME: ${VLLM_EMBED_SERVED_NAME:-nomic-embed-text}
+      VLLM_EMBED_MAX_MODEL_LEN: ${VLLM_EMBED_MAX_MODEL_LEN:-2048}
+      VLLM_EMBED_GPU_MEMORY_UTILIZATION: ${VLLM_EMBED_GPU_MEMORY_UTILIZATION:-0.15}
+      VLLM_API_KEY: ${VLLM_API_KEY:-docqa-local-vllm}
+      VLLM_EMBED_EXTRA_ARGS: ${VLLM_EMBED_EXTRA_ARGS:-}
+      HF_TOKEN: ${HF_TOKEN:-}
+    volumes:
+      - hf_cache:/root/.cache/huggingface
+    ipc: host
+    ports:
+      - '8011:8000'
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10m
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
 
   # ---------------------------------------------------------------------------
   # Application services (`--profile app`). Request path:
@@ -348,5 +454,6 @@ services:
 
 volumes:
   postgres_data:
+  hf_cache:
   rustfs_data:
   qdrant_data:

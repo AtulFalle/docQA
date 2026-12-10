@@ -22,6 +22,13 @@ plugins: []
 # "docqa_core.providers.openai_compat" to plugins, then use
 #   llm:      {name: openai_compat, params: {model: qwen, connection: {base_url: "http://gpu-box:8080/v1"}}}
 #   embedder: {name: openai_compat, params: {dimension: 768, connection: {base_url: "http://gpu-box:8081/v1"}}}
+# vLLM (Discussion #206): add "docqa_core.providers.vllm" to plugins, then use
+#   llm:      {name: vllm, params: {connection: {base_url: "http://vllm:8000/v1", api_key: "...",
+#              max_concurrency: 32}}}
+#   embedder: {name: vllm, params: {model: nomic-embed-text, dimension: 768,
+#              connection: {base_url: "http://vllm-embed:8000/v1", api_key: "..."}}}
+# The llm's model defaults to "auto": the one model the server serves, checked on first use.
+# Each request sends cache_salt = tenant id, so vLLM's prefix cache stays within a tenant.
 # For llama.cpp, start the embedding server with --embeddings, and bind with --host 0.0.0.0 to
 # reach it from another machine. Set dimension to the embedding model's vector size.
 # connection also takes api_key, timeout_s, max_retries and max_concurrency. From a container,

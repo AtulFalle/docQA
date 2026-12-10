@@ -194,6 +194,52 @@ DOCQA_PROVIDERS__CLASSIFIER__PARAMS={"model_dir":"/models/prompt-injection/onnx"
 
 A single model instead of routing: `DOCQA_PROVIDERS__LLM__NAME=ollama` and `DOCQA_PROVIDERS__LLM__PARAMS={"model":"llama3.2:3b","connection":{"base_url":"http://host.docker.internal:11434"}}`. Changing the embedder model or dimension needs a re-index into a new collection.
 
+### Serving models with vLLM
+
+vLLM is the production model server (ADR 0003, [Discussion #206](https://github.com/AtulFalle/docQA/discussions/206)): it batches many people's questions on one GPU, where Ollama queues them. Ollama stays the laptop default; vLLM is opt-in.
+
+**What it needs:** an NVIDIA GPU with compute capability 8.0 or newer (Ampere and later; the RTX 3050 Laptop qualifies), a recent driver, and Docker with GPU support (on Windows: Docker Desktop, WSL 2 backend, GPU support on). vLLM reserves its share of VRAM up front, so stop Ollama's models on the same GPU first (`ollama stop <model>`).
+
+**Start it** (the first start downloads the weights and takes a few minutes; watch `docker compose logs -f vllm` until `Application startup complete`):
+
+```powershell
+docker compose -f infra/docker/docker-compose.yml --profile app --profile vllm up -d
+```
+
+Every setting is an environment variable in `.env`; the defaults fit the 4 GB laptop:
+
+| Variable | Default (4 GB laptop) | A 12–24 GB GPU, for example |
+|---|---|---|
+| `VLLM_MODEL` | `Qwen/Qwen2.5-3B-Instruct-AWQ` | `Qwen/Qwen2.5-7B-Instruct-AWQ` |
+| `VLLM_SERVED_NAME` | `qwen2.5-3b` | `qwen2.5-7b` |
+| `VLLM_MAX_MODEL_LEN` | `4096` | `16384` |
+| `VLLM_GPU_MEMORY_UTILIZATION` | `0.85` | `0.90` (`0.75` if `vllm-embed` shares the card) |
+| `VLLM_MAX_NUM_SEQS` | `8` | `64` |
+| `VLLM_EXTRA_ARGS` | empty | any `vllm serve` flag, e.g. `--enforce-eager` if the laptop runs out of memory at start |
+| `VLLM_API_KEY` | `docqa-local-vllm` | a real secret when the port is reachable from other machines |
+
+**Point docQA at it** in `.env` (the `vllm` provider asks the server which model it serves, and salts every request with the tenant so the prompt cache is never shared across tenants):
+
+```dotenv
+DOCQA_PLUGINS=["docqa_core.providers.vllm","docqa_core.providers.ollama","docqa_core.providers.onnx_classifier"]
+# One model on vLLM:
+DOCQA_PROVIDERS__LLM__NAME=vllm
+DOCQA_PROVIDERS__LLM__PARAMS={"connection":{"base_url":"http://vllm:8000/v1","api_key":"docqa-local-vllm","max_concurrency":32}}
+```
+
+Or keep routing, with the small model on vLLM and the large one on Ollama (the laptop cannot hold both in vLLM):
+
+```dotenv
+DOCQA_PROVIDERS__LLM__NAME=routed
+DOCQA_PROVIDERS__LLM__PARAMS={"first_token_deadline_s":3,"routes":[{"name":"small","context_tokens":4096,"max_question_words":25,"simple_only":true,"provider":{"name":"vllm","params":{"connection":{"base_url":"http://vllm:8000/v1","api_key":"docqa-local-vllm","max_concurrency":32}}}},{"name":"large","context_tokens":32768,"provider":{"name":"ollama","params":{"model":"qwen2.5:7b","connection":{"base_url":"http://host.docker.internal:11434"}}}}]}
+```
+
+Set `context_tokens` of a vLLM route to its `VLLM_MAX_MODEL_LEN`. Then `docker compose ... up -d ai-api` to reload, and ask a question: Grafana's **docQA · Answering → Model server: vLLM** row shows requests running and waiting, TTFT and queue time, tokens per second, KV cache use, the prefix-cache hit rate and preemptions.
+
+**On a separate GPU machine** (a cloud VM, for example): copy `infra/docker/docker-compose.yml` there and run only `docker compose -f docker-compose.yml --profile vllm up -d vllm` with a strong `VLLM_API_KEY`. On the laptop, use `"base_url":"http://<gpu-host>:8010/v1"` and that key, and add `'<gpu-host>:8010'` to the `vllm` job in `infra/prometheus/prometheus.yaml` for the dashboard. Prefer an SSH tunnel (`ssh -L 8010:localhost:8010 <gpu-host>`, then `http://host.docker.internal:8010/v1`) to opening the port. Send it only the sample or synthetic corpus: ADR 0004 keeps real documents on our own infrastructure.
+
+**Embeddings on vLLM too** (GPUs with room to spare, not the 4 GB laptop): add `--profile vllm-embed` (serves `nomic-ai/nomic-embed-text-v1.5` on port 8011), then `DOCQA_PROVIDERS__EMBEDDER__NAME=vllm` and `DOCQA_PROVIDERS__EMBEDDER__PARAMS={"model":"nomic-embed-text","dimension":768,"document_prefix":"search_document: ","query_prefix":"search_query: ","connection":{"base_url":"http://vllm-embed:8000/v1","api_key":"docqa-local-vllm"}}`. A different embedding server gives slightly different vectors, so re-index after switching.
+
 ### What each feature does and how to switch it
 
 | Feature | Goal | Setting (default) | Notes |
@@ -209,6 +255,7 @@ A single model instead of routing: `DOCQA_PROVIDERS__LLM__NAME=ollama` and `DOCQ
 | Document screening at ingest: rules, hidden text, classifier on rule-matched chunks; risky chunks flagged and never retrieved | G6 | `DOCQA_INGEST__SCREEN_CHUNKS` (`true`) | off only to measure its cost |
 | Hardened prompts and output checks (random source delimiters, links stripped, abstain on system-prompt echo) | G6 | always on | |
 | Concurrent embedding batches | G1, G2 | `max_concurrency` in the embedder's `connection` (4) | |
+| vLLM model server: continuous batching, per-tenant prefix cache (`cache_salt`), served model checked at first use | Discussion #206 | `--profile vllm` and the `vllm` provider (see above) | Ollama stays the laptop default |
 
 ### Benchmarks
 
