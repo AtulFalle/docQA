@@ -1,0 +1,134 @@
+# Alert rules for the vLLM model servers (Discussion #206, V7), provisioned as code.
+# Mounted into otel-lgtm's Grafana; edit here, UI changes are not saved. They read the `vllm`
+# scrape job (infra/prometheus/prometheus.yaml) and stay quiet when no vLLM server runs.
+# Each rule is an instant Prometheus query (A) and a threshold on it (C). Templates use .Labels
+# and .Values rather than $labels, so no `$` meets the provisioning file's variable expansion.
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: model-servers
+    folder: docQA
+    interval: 30s
+    rules:
+      - uid: vllm-queue-time
+        title: vLLM requests wait more than 5 s
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                histogram_quantile(0.95, sum by (le, model_server)
+                (rate(vllm:request_queue_time_seconds_bucket{job="vllm"}[1m])))
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [5] }
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: 'p95 queue time on {{ .Labels.model_server }} is above 5 s'
+          description: >-
+            Requests wait for a batch slot. Lower the load, raise max-num-seqs if the KV cache
+            has room, or add a server.
+
+      - uid: vllm-kv-cache-full
+        title: vLLM KV cache nearly full
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: max by (model_server) (vllm:kv_cache_usage_perc{job="vllm"})
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0.95] }
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: 'KV cache on {{ .Labels.model_server }} is over 95 % for 5 min'
+          description: >-
+            New requests will queue or preempt running ones. Lower max-num-seqs or
+            max-model-len, or give the server a larger GPU memory share.
+
+      - uid: vllm-preemptions
+        title: vLLM is preempting requests
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: sum by (model_server) (increase(vllm:num_preemptions_total{job="vllm"}[5m]))
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ .Labels.model_server }} preempted requests for 5 min'
+          description: >-
+            The KV cache ran out and requests were recomputed, which adds latency. See the KV
+            cache alert and panel.
+
+      - uid: docqa-rerank-fallbacks
+        title: Reranker failing, answers use search order
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: sum(increase(docqa_retrieval_rerank_fallbacks_total[5m]))
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The reranker failed for {{ .Values.A.Value }} questions in 5 min'
+          description: >-
+            Questions are answered from search order. Check the vllm-rerank server (docker
+            compose logs vllm-rerank) and the rerank.failed log lines in ai-api.

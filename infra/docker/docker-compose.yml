@@ -190,6 +190,8 @@ services:
       - ../grafana/provisioning/datasources/docqa.yaml:/otel-lgtm/grafana/conf/provisioning/datasources/docqa.yaml:ro
       - ../grafana/provisioning/dashboards/docqa.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/docqa.yaml:ro
       - ../grafana/dashboards:/otel-lgtm/docqa-dashboards:ro
+      # Alert rules for the model servers (queue time, KV cache, preemptions, rerank fallbacks).
+      - ../grafana/provisioning/alerting/model-servers.yaml:/otel-lgtm/grafana/conf/provisioning/alerting/model-servers.yaml:ro
       # The image's Prometheus config plus a scrape job for the vLLM servers.
       - ../prometheus/prometheus.yaml:/otel-lgtm/prometheus.yaml:ro
     ports:
@@ -266,6 +268,7 @@ services:
         exec vllm serve "$${VLLM_EMBED_MODEL}"
         --served-model-name "$${VLLM_EMBED_SERVED_NAME}"
         --runner pooling
+        --scheduling-policy priority
         --max-model-len "$${VLLM_EMBED_MAX_MODEL_LEN}"
         --gpu-memory-utilization "$${VLLM_EMBED_GPU_MEMORY_UTILIZATION}"
         --api-key "$${VLLM_API_KEY}"

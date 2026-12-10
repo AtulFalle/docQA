@@ -25,7 +25,7 @@ plugins: []
 # vLLM (Discussion #206): add "docqa_core.providers.vllm" to plugins, then use
 #   llm:      {name: vllm, params: {connection: {base_url: "http://vllm:8000/v1", api_key: "...",
 #              max_concurrency: 32}}}
-#   embedder: {name: vllm, params: {model: nomic-embed-text, dimension: 768,
+#   embedder: {name: vllm, params: {model: nomic-embed-text, dimension: 768, document_priority: 10,
 #              connection: {base_url: "http://vllm-embed:8000/v1", api_key: "..."}}}
 #   reranker: {name: vllm, params: {connection: {base_url: "http://vllm-rerank:8000/v1",
 #              api_key: "..."}}}
