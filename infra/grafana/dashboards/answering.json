@@ -1296,7 +1296,7 @@
     },
     {
       "type": "row",
-      "title": "Model server: vLLM (Prometheus scrape of /metrics; empty unless --profile vllm runs)",
+      "title": "Model servers: vLLM LLM, embedder and reranker (Prometheus scrape of /metrics; empty unless a vllm profile runs)",
       "collapsed": false,
       "panels": [],
       "gridPos": {
@@ -1321,8 +1321,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (instance) (vllm:num_requests_running{job=\"vllm\"})",
-          "legendFormat": "running {{instance}}",
+          "expr": "sum by (model_server) (vllm:num_requests_running{job=\"vllm\"})",
+          "legendFormat": "running {{model_server}}",
           "refId": "A"
         },
         {
@@ -1330,8 +1330,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (instance) (vllm:num_requests_waiting{job=\"vllm\"})",
-          "legendFormat": "waiting {{instance}}",
+          "expr": "sum by (model_server) (vllm:num_requests_waiting{job=\"vllm\"})",
+          "legendFormat": "waiting {{model_server}}",
           "refId": "B"
         }
       ],
@@ -1368,7 +1368,7 @@
     {
       "type": "timeseries",
       "title": "Time to first token and queue time (p95)",
-      "description": "vLLM's own view: queue time is waiting for a batch slot; TTFT includes it plus prefill.",
+      "description": "vLLM's own view: queue time is waiting for a batch slot; TTFT includes it plus prefill. LLM server only.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1379,7 +1379,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket{job=\"vllm\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket{job=\"vllm\", model_server=\"llm\"}[5m])))",
           "legendFormat": "TTFT p95",
           "refId": "A"
         },
@@ -1388,7 +1388,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(vllm:request_queue_time_seconds_bucket{job=\"vllm\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(vllm:request_queue_time_seconds_bucket{job=\"vllm\", model_server=\"llm\"}[5m])))",
           "legendFormat": "queue p95",
           "refId": "B"
         },
@@ -1397,7 +1397,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(vllm:inter_token_latency_seconds_bucket{job=\"vllm\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(vllm:inter_token_latency_seconds_bucket{job=\"vllm\", model_server=\"llm\"}[5m])))",
           "legendFormat": "inter-token p95",
           "refId": "C"
         }
@@ -1435,7 +1435,7 @@
     {
       "type": "timeseries",
       "title": "Tokens per second",
-      "description": "Prompt (prefill) and generated tokens per second across all requests.",
+      "description": "Prompt (prefill) and generated tokens per second across all requests. LLM server only.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1446,7 +1446,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(vllm:prompt_tokens_total{job=\"vllm\"}[5m]))",
+          "expr": "sum(rate(vllm:prompt_tokens_total{job=\"vllm\", model_server=\"llm\"}[5m]))",
           "legendFormat": "prompt",
           "refId": "A"
         },
@@ -1455,7 +1455,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(vllm:generation_tokens_total{job=\"vllm\"}[5m]))",
+          "expr": "sum(rate(vllm:generation_tokens_total{job=\"vllm\", model_server=\"llm\"}[5m]))",
           "legendFormat": "generated",
           "refId": "B"
         }
@@ -1504,8 +1504,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (instance) (vllm:kv_cache_usage_perc{job=\"vllm\"})",
-          "legendFormat": "{{instance}}",
+          "expr": "max by (model_server) (vllm:kv_cache_usage_perc{job=\"vllm\"})",
+          "legendFormat": "{{model_server}}",
           "refId": "A"
         }
       ],
@@ -1542,7 +1542,7 @@
     {
       "type": "timeseries",
       "title": "Prefix cache hit rate",
-      "description": "Prompt tokens served from the prefix cache. Salted per tenant (cache_salt), so this is reuse within a tenant: mostly the shared system prompt.",
+      "description": "Prompt tokens served from the prefix cache. Salted per tenant (cache_salt), so this is reuse within a tenant: mostly the shared system prompt. LLM server only.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1553,7 +1553,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(vllm:prefix_cache_hits_total{job=\"vllm\"}[5m])) / sum(rate(vllm:prefix_cache_queries_total{job=\"vllm\"}[5m]))",
+          "expr": "sum(rate(vllm:prefix_cache_hits_total{job=\"vllm\", model_server=\"llm\"}[5m])) / sum(rate(vllm:prefix_cache_queries_total{job=\"vllm\", model_server=\"llm\"}[5m]))",
           "legendFormat": "hit rate",
           "refId": "A"
         }
@@ -1645,6 +1645,55 @@
         "h": 8
       },
       "id": 31
+    },
+    {
+      "type": "timeseries",
+      "title": "Embedding and rerank latency (p95)",
+      "description": "Whole-request time on the embedding and reranker servers (vllm-embed, vllm-rerank).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le, model_server) (rate(vllm:e2e_request_latency_seconds_bucket{job=\"vllm\", model_server!=\"llm\"}[5m])))",
+          "legendFormat": "{{model_server}} p95",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 77,
+        "w": 12,
+        "h": 8
+      },
+      "id": 32
     }
   ]
 }

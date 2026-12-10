@@ -198,6 +198,16 @@ A single model instead of routing: `DOCQA_PROVIDERS__LLM__NAME=ollama` and `DOCQ
 
 vLLM is the production model server (ADR 0003, [Discussion #206](https://github.com/AtulFalle/docQA/discussions/206)): it batches many people's questions on one GPU, where Ollama queues them. Ollama stays the laptop default; vLLM is opt-in.
 
+Every model docQA runs, and where it can run:
+
+| Model | Used for | On vLLM | Otherwise |
+|---|---|---|---|
+| Answer LLM (Qwen2.5 / Llama 3.2) | answers; also the rewrite of weak questions (G8 slow path), on the same server | `--profile vllm`, `providers.llm: vllm` (or a `routed` route) | Ollama, any OpenAI-compatible server |
+| Embedder (`nomic-embed-text`) | chunk vectors at ingest, question vectors at query time | `--profile vllm-embed`, `providers.embedder: vllm` | Ollama |
+| Reranker (cross-encoder, `BAAI/bge-reranker-v2-m3`) | reorders the hybrid-search candidates before the answer | `--profile vllm-rerank`, `providers.reranker: vllm` | the lexical `fake` reranker (word overlap) |
+| Prompt-injection classifier (`deberta-v3-base-prompt-injection-v2`) | screening questions, rewritten questions and rule-matched chunks (G6) | no: vLLM does not run DeBERTa-v3 | ONNX Runtime on the CPU (`providers.classifier: onnx`), tens of ms per question |
+| Question clean-up, injection rules, spelling (SymSpell) | sanitising the question before search (G6 L1/L2, G8) | not models: plain code in ai-api | always on |
+
 **What it needs:** an NVIDIA GPU with compute capability 8.0 or newer (Ampere and later; the RTX 3050 Laptop qualifies), a recent driver, and Docker with GPU support (on Windows: Docker Desktop, WSL 2 backend, GPU support on). vLLM reserves its share of VRAM up front, so stop Ollama's models on the same GPU first (`ollama stop <model>`).
 
 **Start it** (the first start downloads the weights and takes a few minutes; watch `docker compose logs -f vllm` until `Application startup complete`):
@@ -234,11 +244,15 @@ DOCQA_PROVIDERS__LLM__NAME=routed
 DOCQA_PROVIDERS__LLM__PARAMS={"first_token_deadline_s":3,"routes":[{"name":"small","context_tokens":4096,"max_question_words":25,"simple_only":true,"provider":{"name":"vllm","params":{"connection":{"base_url":"http://vllm:8000/v1","api_key":"docqa-local-vllm","max_concurrency":32}}}},{"name":"large","context_tokens":32768,"provider":{"name":"ollama","params":{"model":"qwen2.5:7b","connection":{"base_url":"http://host.docker.internal:11434"}}}}]}
 ```
 
-Set `context_tokens` of a vLLM route to its `VLLM_MAX_MODEL_LEN`. Then `docker compose ... up -d ai-api` to reload, and ask a question: Grafana's **docQA · Answering → Model server: vLLM** row shows requests running and waiting, TTFT and queue time, tokens per second, KV cache use, the prefix-cache hit rate and preemptions.
+Set `context_tokens` of a vLLM route to its `VLLM_MAX_MODEL_LEN`. Then `docker compose ... up -d ai-api` to reload, and ask a question: Grafana's **docQA · Answering → Model servers: vLLM** row shows requests running and waiting per server, the LLM's TTFT and queue time, tokens per second, KV cache use, the prefix-cache hit rate, preemptions, and the embedder and reranker latency.
 
 **On a separate GPU machine** (a cloud VM, for example): copy `infra/docker/docker-compose.yml` there and run only `docker compose -f docker-compose.yml --profile vllm up -d vllm` with a strong `VLLM_API_KEY`. On the laptop, use `"base_url":"http://<gpu-host>:8010/v1"` and that key, and add `'<gpu-host>:8010'` to the `vllm` job in `infra/prometheus/prometheus.yaml` for the dashboard. Prefer an SSH tunnel (`ssh -L 8010:localhost:8010 <gpu-host>`, then `http://host.docker.internal:8010/v1`) to opening the port. Send it only the sample or synthetic corpus: ADR 0004 keeps real documents on our own infrastructure.
 
 **Embeddings on vLLM too** (GPUs with room to spare, not the 4 GB laptop): add `--profile vllm-embed` (serves `nomic-ai/nomic-embed-text-v1.5` on port 8011), then `DOCQA_PROVIDERS__EMBEDDER__NAME=vllm` and `DOCQA_PROVIDERS__EMBEDDER__PARAMS={"model":"nomic-embed-text","dimension":768,"document_prefix":"search_document: ","query_prefix":"search_query: ","connection":{"base_url":"http://vllm-embed:8000/v1","api_key":"docqa-local-vllm"}}`. A different embedding server gives slightly different vectors, so re-index after switching.
+
+**Reranker on vLLM** (replaces the word-overlap reranker with a real cross-encoder): add `--profile vllm-rerank` (serves `BAAI/bge-reranker-v2-m3` on port 8012; set `VLLM_RERANK_MODEL` to `BAAI/bge-reranker-base` for a smaller one), then `DOCQA_PROVIDERS__RERANKER__NAME=vllm` and `DOCQA_PROVIDERS__RERANKER__PARAMS={"connection":{"base_url":"http://vllm-rerank:8000/v1","api_key":"docqa-local-vllm"}}`. All candidates go in one `/v1/rerank` call; chunks are cut to `max_document_chars` (4000). Scores become 0–1 relevance, so re-check `DOCQA_ANSWERING__MIN_SCORE` (abstain below it) and `DOCQA_ANSWERING__WEAK_SCORE` against the eval set after switching.
+
+**Sharing one GPU.** Each vLLM server reserves `*_GPU_MEMORY_UTILIZATION` of the card's memory, and the shares must add up to less than 1. On the 4 GB laptop run one server at a time (the LLM at `0.85`, or the embedder and reranker together at `0.15` + `0.25` with the LLM on Ollama). On a 12 GB card all three fit, for example LLM `0.60`, embedder `0.10`, reranker `0.20`, with the 3B model or the 7B AWQ model at `VLLM_MAX_MODEL_LEN=8192`.
 
 ### What each feature does and how to switch it
 
@@ -255,7 +269,7 @@ Set `context_tokens` of a vLLM route to its `VLLM_MAX_MODEL_LEN`. Then `docker c
 | Document screening at ingest: rules, hidden text, classifier on rule-matched chunks; risky chunks flagged and never retrieved | G6 | `DOCQA_INGEST__SCREEN_CHUNKS` (`true`) | off only to measure its cost |
 | Hardened prompts and output checks (random source delimiters, links stripped, abstain on system-prompt echo) | G6 | always on | |
 | Concurrent embedding batches | G1, G2 | `max_concurrency` in the embedder's `connection` (4) | |
-| vLLM model server: continuous batching, per-tenant prefix cache (`cache_salt`), served model checked at first use | Discussion #206 | `--profile vllm` and the `vllm` provider (see above) | Ollama stays the laptop default |
+| vLLM model servers for the LLM, embedder and reranker: continuous batching, per-tenant prefix cache (`cache_salt`), served model checked at first use | Discussion #206 | profiles `vllm`, `vllm-embed`, `vllm-rerank` and the `vllm` providers (see above) | Ollama stays the laptop default; the injection classifier stays on ONNX |
 
 ### Benchmarks
 

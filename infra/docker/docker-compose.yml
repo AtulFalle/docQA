@@ -301,6 +301,52 @@ services:
               count: all
               capabilities: [gpu]
 
+  # Cross-encoder reranker on vLLM's pooling runner (`--profile vllm-rerank`), serving /v1/rerank
+  # for providers.reranker: {name: vllm}. bge-reranker-v2-m3 needs about 1.2 GB of VRAM in fp16.
+  vllm-rerank:
+    profiles: ['vllm-rerank']
+    image: vllm/vllm-openai:v0.35.0
+    entrypoint: ['sh', '-c']
+    command:
+      - >-
+        exec vllm serve "$${VLLM_RERANK_MODEL}"
+        --served-model-name "$${VLLM_RERANK_SERVED_NAME}"
+        --runner pooling
+        --max-model-len "$${VLLM_RERANK_MAX_MODEL_LEN}"
+        --gpu-memory-utilization "$${VLLM_RERANK_GPU_MEMORY_UTILIZATION}"
+        --api-key "$${VLLM_API_KEY}"
+        $${VLLM_RERANK_EXTRA_ARGS}
+    environment:
+      VLLM_RERANK_MODEL: ${VLLM_RERANK_MODEL:-BAAI/bge-reranker-v2-m3}
+      VLLM_RERANK_SERVED_NAME: ${VLLM_RERANK_SERVED_NAME:-bge-reranker-v2-m3}
+      VLLM_RERANK_MAX_MODEL_LEN: ${VLLM_RERANK_MAX_MODEL_LEN:-2048}
+      VLLM_RERANK_GPU_MEMORY_UTILIZATION: ${VLLM_RERANK_GPU_MEMORY_UTILIZATION:-0.25}
+      VLLM_API_KEY: ${VLLM_API_KEY:-docqa-local-vllm}
+      VLLM_RERANK_EXTRA_ARGS: ${VLLM_RERANK_EXTRA_ARGS:-}
+      HF_TOKEN: ${HF_TOKEN:-}
+    volumes:
+      - hf_cache:/root/.cache/huggingface
+    ipc: host
+    ports:
+      - '8012:8000'
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10m
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
   # ---------------------------------------------------------------------------
   # Application services (`--profile app`). Request path:
   #   browser -> web (nginx, /api proxy) -> backend (NestJS) -> ai-api (Python, internal)

@@ -27,7 +27,9 @@ plugins: []
 #              max_concurrency: 32}}}
 #   embedder: {name: vllm, params: {model: nomic-embed-text, dimension: 768,
 #              connection: {base_url: "http://vllm-embed:8000/v1", api_key: "..."}}}
-# The llm's model defaults to "auto": the one model the server serves, checked on first use.
+#   reranker: {name: vllm, params: {connection: {base_url: "http://vllm-rerank:8000/v1",
+#              api_key: "..."}}}
+# Model names default to "auto": the one model the server serves, checked on first use.
 # Each request sends cache_salt = tenant id, so vLLM's prefix cache stays within a tenant.
 # For llama.cpp, start the embedding server with --embeddings, and bind with --host 0.0.0.0 to
 # reach it from another machine. Set dimension to the embedding model's vector size.

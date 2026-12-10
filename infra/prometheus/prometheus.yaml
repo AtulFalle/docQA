@@ -29,7 +29,7 @@ storage:
     out_of_order_time_window: 10m
 
 scrape_configs:
-  # vLLM servers (`--profile vllm`). A server that is not running just shows as down.
+  # vLLM servers (profiles vllm, vllm-embed, vllm-rerank). A server that is not running just shows as down.
   # A remote GPU box: add its address here, e.g. '10.0.0.5:8010'.
   - job_name: vllm
     scrape_interval: 10s
@@ -41,3 +41,6 @@ scrape_configs:
       - targets: ['vllm-embed:8000']
         labels:
           model_server: embed
+      - targets: ['vllm-rerank:8000']
+        labels:
+          model_server: rerank
