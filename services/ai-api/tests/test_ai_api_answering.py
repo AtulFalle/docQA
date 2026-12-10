@@ -254,6 +254,17 @@ async def test_weak_retrieval_is_rewritten_and_searched_again():
     assert not answer.abstained
 
 
+async def test_answer_and_rewrite_requests_carry_the_tenant_as_cache_scope():
+    llm = FakeLLM(reply="How many days of annual leave do employees get? [1]")
+    answerer = await make_answerer(llm, rewrite_weak=True, weak_score=0.99)
+    answerer = replace(answerer, rewriter=QuestionRewriter(llm))
+    asker = principal()
+
+    await answerer.answer("anual leeve dayz", principal=asker)
+
+    assert [r.cache_scope for r in llm.requests] == [str(asker.tenant_id)] * 2
+
+
 async def test_strong_retrieval_skips_the_rewrite():
     llm = FakeLLM()
     answerer = replace(

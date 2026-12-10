@@ -161,7 +161,7 @@ class Answerer:
         if not sources:
             answer = _abstain()
         else:
-            request = self._request(question, sources)
+            request = self._request(question, sources, principal)
             started = time.perf_counter()
             response = await self.llm.generate(request)
             trace.generated(
@@ -198,7 +198,7 @@ class Answerer:
         if not sources:
             yield AnswerFinished(_abstain())
             return
-        request = self._request(question, sources)
+        request = self._request(question, sources, principal)
         started = time.perf_counter()
         first_token: float | None = None
         released = StreamFilter(_SYSTEM_SHINGLES)
@@ -248,7 +248,7 @@ class Answerer:
         kept: list[ScoredChunk],
     ) -> tuple[list[ScoredChunk], list[ScoredChunk]]:
         """Search again with the LLM's reading; keep whichever result has the better source."""
-        rewritten = await rewriter.rewrite(question)
+        rewritten = await rewriter.rewrite(question, cache_scope=str(principal.tenant_id))
         if rewritten is None:
             return found, kept
         try:
@@ -281,7 +281,9 @@ class Answerer:
             fitted.append(source)
         return fitted
 
-    def _request(self, question: str, sources: list[ScoredChunk]) -> LLMRequest:
+    def _request(
+        self, question: str, sources: list[ScoredChunk], principal: Principal
+    ) -> LLMRequest:
         return LLMRequest(
             messages=(
                 Message(Role.SYSTEM, SYSTEM_PROMPT),
@@ -292,6 +294,7 @@ class Answerer:
             ),
             max_output_tokens=self.settings.max_output_tokens,
             question=question,
+            cache_scope=str(principal.tenant_id),
         )
 
 

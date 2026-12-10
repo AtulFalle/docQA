@@ -60,6 +60,8 @@ class FakeLLM:
         self._fail_with = fail_with
         self._fail_times = fail_times
         self.calls = 0
+        # Every request seen, for tests that check what callers send.
+        self.requests: list[LLMRequest] = []
         self.closed = False
 
     async def generate(self, request: LLMRequest) -> LLMResponse:
@@ -67,6 +69,7 @@ class FakeLLM:
         if self.closed:
             raise ProviderUnavailableError("fake llm is closed", retryable=False)
         self.calls += 1
+        self.requests.append(request)
         if self._latency_s:
             await asyncio.sleep(self._latency_s)
         self._maybe_fail()

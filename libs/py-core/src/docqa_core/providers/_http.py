@@ -8,7 +8,7 @@ once they start, because part of the reply was already handed out.
 
 import asyncio
 import random
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr, ValidationError
@@ -106,15 +106,15 @@ class ProviderHttp:
         Raises:
             ProviderError: A subclass saying what went wrong and whether it is retryable.
         """
-        attempt = 0
-        while True:
-            try:
-                return await self._post_once(path, payload, schema)
-            except ProviderError as exc:
-                if not exc.retryable or attempt >= self._max_retries:
-                    raise
-                await asyncio.sleep(_backoff_s(attempt, exc))
-                attempt += 1
+        return await self._with_retries(lambda: self._send_once("POST", path, schema, payload))
+
+    async def get[M: BaseModel](self, path: str, schema: type[M]) -> M:
+        """GET ``path`` and parse the reply as ``schema``, retrying retryable failures.
+
+        Raises:
+            ProviderError: A subclass saying what went wrong and whether it is retryable.
+        """
+        return await self._with_retries(lambda: self._send_once("GET", path, schema))
 
     async def stream_lines(self, path: str, payload: Mapping[str, object]) -> AsyncIterator[str]:
         """POST ``payload`` and yield each non-empty line of the streamed reply.
@@ -153,12 +153,28 @@ class ProviderHttp:
         """Close the pool. Safe to call more than once."""
         await self._client.aclose()
 
-    async def _post_once[M: BaseModel](
-        self, path: str, payload: Mapping[str, object], schema: type[M]
+    async def _with_retries[M: BaseModel](self, send: Callable[[], Awaitable[M]]) -> M:
+        attempt = 0
+        while True:
+            try:
+                return await send()
+            except ProviderError as exc:
+                if not exc.retryable or attempt >= self._max_retries:
+                    raise
+                await asyncio.sleep(_backoff_s(attempt, exc))
+                attempt += 1
+
+    async def _send_once[M: BaseModel](
+        self,
+        method: str,
+        path: str,
+        schema: type[M],
+        payload: Mapping[str, object] | None = None,
     ) -> M:
+        body = dict(payload) if payload is not None else None
         async with self._slots:
             try:
-                response = await self._client.post(path, json=dict(payload))
+                response = await self._client.request(method, path, json=body)
             except httpx.TimeoutException as exc:
                 raise ProviderTimeoutError(f"{self.label} {path} timed out") from exc
             except httpx.TransportError as exc:
