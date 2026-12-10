@@ -1,47 +1,16 @@
 """An LLM served by vLLM (ADR 0003): ``openai_compat`` plus vLLM's own request fields."""
 
-import asyncio
 from collections.abc import AsyncIterator, Mapping
 
-from pydantic import BaseModel, Field, JsonValue
+from pydantic import JsonValue
 
-from docqa_core.domain.errors import ConfigError
 from docqa_core.domain.llm import LLMDelta, LLMRequest, LLMResponse
 from docqa_core.providers._http import ProviderHttp, parse_connection
 from docqa_core.providers.llm import llms
 from docqa_core.providers.openai_compat.llm import OpenAICompatLLM
+from docqa_core.providers.vllm._served import AUTO_MODEL, LABEL, ServedModel
 
-AUTO_MODEL = "auto"
 DEFAULT_BASE_URL = "http://localhost:8000/v1"
-LABEL = "vllm"
-_MODELS_PATH = "/models"
-
-
-class _Model(BaseModel):
-    id: str
-
-
-class _Models(BaseModel):
-    data: list[_Model] = Field(default_factory=list)
-
-
-async def served_model(http: ProviderHttp, wanted: str) -> str:
-    """The model name to send: ``wanted`` if the server serves it, its only model for ``auto``.
-
-    Raises:
-        ConfigError: If the server does not serve ``wanted``, or serves several models and
-            ``wanted`` is ``auto``. The message lists what it serves.
-        ProviderError: If the server cannot be reached.
-    """
-    served = [model.id for model in (await http.get(_MODELS_PATH, _Models)).data]
-    if wanted == AUTO_MODEL and len(served) == 1:
-        return served[0]
-    if wanted in served:
-        return wanted
-    listed = ", ".join(served) or "none"
-    if wanted == AUTO_MODEL:
-        raise ConfigError(f"{LABEL} at {http.base_url} serves {listed}: set model to one of them")
-    raise ConfigError(f"{LABEL} at {http.base_url} does not serve {wanted!r}; it serves {listed}")
 
 
 @llms.register("vllm")
@@ -77,8 +46,7 @@ class VLLMLLM(OpenAICompatLLM):
                 label=LABEL,
             ),
         )
-        self._resolved = False
-        self._resolving = asyncio.Lock()
+        self._served = ServedModel(self._http, model)
 
     async def generate(self, request: LLMRequest) -> LLMResponse:
         """Return the whole reply at once."""
@@ -98,9 +66,4 @@ class VLLMLLM(OpenAICompatLLM):
         return payload
 
     async def _resolve(self) -> None:
-        if self._resolved:
-            return
-        async with self._resolving:
-            if not self._resolved:
-                self.model = await served_model(self._http, self.model)
-                self._resolved = True
+        self.model = await self._served.name()

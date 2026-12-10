@@ -7,7 +7,7 @@ from pydantic import JsonValue
 from docqa_core.providers._http import ProviderHttp, parse_connection
 from docqa_core.providers.openai_compat.embedder import OpenAICompatEmbedder
 from docqa_core.providers.retrieval import embedders
-from docqa_core.providers.vllm.llm import LABEL
+from docqa_core.providers.vllm._served import LABEL
 
 DEFAULT_BASE_URL = "http://localhost:8011/v1"
 DEFAULT_MODEL = "nomic-embed-text"

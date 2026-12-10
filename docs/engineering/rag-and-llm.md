@@ -26,7 +26,7 @@ resp = await self._llm.generate(request)  # LLMClient interface; model from sett
 - Each adapter implements: explicit timeout, bounded retry with jittered backoff for 429/5xx/timeouts only, circuit breaker (open on repeated failures, fast-fail with a clear error), concurrency limit, token/cost accounting.
 - Handle provider errors as domain exceptions (`LLMUnavailable`, `ContextTooLong`); never leak provider messages to clients.
 - Model-server adapters keep server-side prompt caches per tenant: every `LLMRequest` carries `cache_scope` (the tenant id), and a server with a shared prefix cache must isolate by it (vLLM: `cache_salt`). Otherwise cache-hit timing can reveal what another tenant asked. **[Enforced: `test_core_vllm.py`, `test_ai_api_answering.py`]**
-- Degrade gracefully: if the reranker is down, fall back to vector order; if the LLM is down, return a clear 503, not a guess.
+- Degrade gracefully: if the reranker is down, fall back to search order (counted in `docqa_retrieval_rerank_fallbacks_total`); if the LLM is down, return a clear 503, not a guess. A misconfigured model (wrong served name) still fails loudly. **[Enforced: `test_ai_api_rerank_fallback.py`]**
 
 ## Provenance
 

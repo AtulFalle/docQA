@@ -19,13 +19,14 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from opentelemetry.metrics import Histogram
+from opentelemetry.metrics import Counter, Histogram
 
 from docqa_ai_api.services.chunk_store import ChunkStore
 from docqa_ai_api.services.spelling import QuestionSpeller
 from docqa_core.domain.access import Principal
 from docqa_core.domain.documents import ScoredChunk
-from docqa_core.domain.errors import ConfigError
+from docqa_core.domain.errors import ConfigError, ProviderError
+from docqa_core.logging import get_logger
 from docqa_core.providers import Embedder, Reranker, VectorStore
 from docqa_core.qdrant_index import QdrantIndex
 from docqa_core.search_index import IndexTarget
@@ -33,6 +34,44 @@ from docqa_core.telemetry import get_meter
 
 HIT_BUCKETS = (0, 1, 2, 5, 10, 20, 50, 100, 200)
 LATENCY_BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5)
+
+_log = get_logger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class RerankMetrics:
+    """Reranker time, and questions answered in search order because the reranker failed."""
+
+    duration: Histogram
+    fallbacks: Counter
+
+    @classmethod
+    def create(cls) -> "RerankMetrics":
+        """Create the instruments on the ai-api meter."""
+        meter = get_meter("docqa.ai_api")
+        return cls(
+            duration=meter.create_histogram(
+                "docqa.retrieval.rerank.duration",
+                unit="s",
+                description="Time to rerank one question's candidates.",
+                explicit_bucket_boundaries_advisory=LATENCY_BUCKETS,
+            ),
+            fallbacks=meter.create_counter(
+                "docqa.retrieval.rerank.fallbacks",
+                unit="{question}",
+                description="Questions kept in search order because the reranker failed.",
+            ),
+        )
+
+
+_RERANK_METRICS: RerankMetrics | None = None
+
+
+def _rerank_metrics() -> RerankMetrics:
+    global _RERANK_METRICS  # noqa: PLW0603 - instruments are created once, on first use
+    if _RERANK_METRICS is None:
+        _RERANK_METRICS = RerankMetrics.create()
+    return _RERANK_METRICS
 
 
 class CandidateSearch(Protocol):
@@ -68,7 +107,22 @@ class Retriever:
         )
         if not hits:
             return []
-        return await self.reranker.rerank(reading, hits, limit=top_k)
+        return await self._rerank(reading, hits, top_k=top_k)
+
+    async def _rerank(
+        self, reading: str, hits: list[ScoredChunk], *, top_k: int
+    ) -> list[ScoredChunk]:
+        """Rerank, or keep the search order if the reranker fails (a model server is down)."""
+        metrics = _rerank_metrics()
+        started = time.perf_counter()
+        try:
+            return await self.reranker.rerank(reading, hits, limit=top_k)
+        except ProviderError as exc:
+            metrics.fallbacks.add(1, {"error": exc.code})
+            _log.warning("rerank.failed", error=exc.code, candidates=len(hits))
+            return hits[:top_k]
+        finally:
+            metrics.duration.record(time.perf_counter() - started)
 
 
 @dataclass(frozen=True, slots=True)

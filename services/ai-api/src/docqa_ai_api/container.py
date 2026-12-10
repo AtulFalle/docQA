@@ -8,6 +8,7 @@ raise ``ConfigError`` at startup.
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from typing import Protocol, runtime_checkable
 
 from qdrant_client import AsyncQdrantClient
 from redis.asyncio import Redis
@@ -52,6 +53,11 @@ from docqa_core.search_index import active_index
 BUILTIN_PROVIDER_MODULES = ("docqa_core.providers.fakes", "docqa_core.providers.routed")
 
 
+@runtime_checkable
+class _Closable(Protocol):
+    async def aclose(self) -> None: ...
+
+
 @dataclass(frozen=True, slots=True)
 class Container:
     """The object graph the routes use."""
@@ -93,7 +99,9 @@ def build_container(settings: Settings, engine: AsyncEngine | None = None) -> Co
     parser = _create(parsers, chosen.parser)
     chunker = _create(chunkers, chosen.chunker)
     classifier = _create(classifiers, chosen.classifier)
-    closers: list[Callable[[], Awaitable[None]]] = []
+    closers: list[Callable[[], Awaitable[None]]] = [
+        provider.aclose for provider in (embedder, reranker) if isinstance(provider, _Closable)
+    ]
     search: CandidateSearch = VectorSearch(embedder=embedder, vector_store=vector_store)
     answer_cache: AnswerCache | None = None
     speller: QuestionSpeller | None = None
