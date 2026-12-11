@@ -228,6 +228,22 @@ Every setting is an environment variable in `.env`; the defaults fit the 4 GB la
 | `VLLM_EXTRA_ARGS` | empty | any `vllm serve` flag, e.g. `--enforce-eager` if the laptop runs out of memory at start |
 | `VLLM_API_KEY` | `docqa-local-vllm` | a real secret when the port is reachable from other machines |
 
+**Try all three on a 4 GB laptop GPU** with small models (Qwen2.5-0.5B, nomic-embed, bge-reranker-base from `infra/docker/vllm-small.env`), then smoke-check them:
+
+```bash
+make up-vllm        # starts vllm, vllm-embed, vllm-rerank one after another, waits for each to be healthy
+make verify-vllm    # health, chat, cache_salt, stream, 8 questions at once, embeddings, rerank, /metrics
+make down-vllm
+```
+
+Without `make` (PowerShell), run the same steps by hand:
+
+```powershell
+$c = "docker compose -f infra/docker/docker-compose.yml --env-file infra/docker/vllm-small.env --profile vllm --profile vllm-embed --profile vllm-rerank"
+foreach ($s in "vllm","vllm-embed","vllm-rerank") { Invoke-Expression "$c up -d --wait $s" }
+uv run python -I infra/scripts/verify_vllm.py
+```
+
 **Point docQA at it** in `.env` (the `vllm` provider asks the server which model it serves, and salts every request with the tenant so the prompt cache is never shared across tenants):
 
 ```dotenv
