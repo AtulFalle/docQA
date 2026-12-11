@@ -63,6 +63,10 @@ class LLMRequest:
 
     ``question`` is the user's question alone, for routing (``providers.routed``); empty when
     the request has none. Providers never send it: it is already inside ``messages``.
+
+    ``cache_scope`` keeps a model server's prompt cache apart per scope (the tenant id): two
+    requests share cached prompt prefixes only within one scope, so cache-hit timing cannot
+    reveal what another tenant asked. Servers without such a cache ignore it.
     """
 
     messages: tuple[Message, ...]
@@ -70,6 +74,7 @@ class LLMRequest:
     temperature: float = 0.0
     stop: tuple[str, ...] = ()
     question: str = ""
+    cache_scope: str = ""
 
     def __post_init__(self) -> None:
         """Validate the request."""

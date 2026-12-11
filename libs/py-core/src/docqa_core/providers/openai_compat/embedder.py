@@ -59,7 +59,15 @@ class OpenAICompatEmbedder(RemoteEmbedder):
             ),
         )
 
-    async def _request(self, inputs: list[str]) -> list[list[float]]:
-        payload = {"model": self.model, "input": inputs, "encoding_format": "float"}
+    async def _request(self, inputs: list[str], *, documents: bool) -> list[list[float]]:
+        payload = self._payload(inputs, documents=documents)
         reply = await self._http.post(_EMBED_PATH, payload, _EmbeddingResponse)
         return [item.embedding for item in sorted(reply.data, key=lambda item: item.index)]
+
+    def _payload(
+        self,
+        inputs: list[str],
+        *,
+        documents: bool,  # noqa: ARG002 - the vllm embedder sets a priority from it
+    ) -> dict[str, object]:
+        return {"model": self.model, "input": inputs, "encoding_format": "float"}

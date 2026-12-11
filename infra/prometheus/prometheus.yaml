@@ -1,0 +1,46 @@
+# Prometheus inside otel-lgtm, mounted over the image's own config (grafana/otel-lgtm 0.8.1).
+# The otlp and storage blocks are the image's; scrape_configs adds the model servers, which
+# expose Prometheus metrics instead of pushing OTLP (Discussion #206).
+otlp:
+  # Recommended attributes to be promoted to labels.
+  promote_resource_attributes:
+    - service.instance.id
+    - service.name
+    - service.namespace
+    - service.version
+    - cloud.availability_zone
+    - cloud.region
+    - container.name
+    - deployment.environment.name
+    - k8s.cluster.name
+    - k8s.container.name
+    - k8s.cronjob.name
+    - k8s.daemonset.name
+    - k8s.deployment.name
+    - k8s.job.name
+    - k8s.namespace.name
+    - k8s.pod.name
+    - k8s.replicaset.name
+    - k8s.statefulset.name
+
+storage:
+  tsdb:
+    # A 10min time window is enough because it can easily absorb retries and network delays.
+    out_of_order_time_window: 10m
+
+scrape_configs:
+  # vLLM servers (profiles vllm, vllm-embed, vllm-rerank). A server that is not running just shows as down.
+  # A remote GPU box: add its address here, e.g. '10.0.0.5:8010'.
+  - job_name: vllm
+    scrape_interval: 10s
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['vllm:8000']
+        labels:
+          model_server: llm
+      - targets: ['vllm-embed:8000']
+        labels:
+          model_server: embed
+      - targets: ['vllm-rerank:8000']
+        labels:
+          model_server: rerank

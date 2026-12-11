@@ -53,7 +53,12 @@ class OllamaEmbedder(RemoteEmbedder):
             ),
         )
 
-    async def _request(self, inputs: list[str]) -> list[list[float]]:
+    async def _request(
+        self,
+        inputs: list[str],
+        *,
+        documents: bool,  # noqa: ARG002 - Ollama has no request priorities
+    ) -> list[list[float]]:
         payload = {"model": self.model, "input": inputs, "truncate": True}
         reply = await self._http.post(_EMBED_PATH, payload, _EmbedResponse)
         return reply.embeddings

@@ -1,6 +1,7 @@
 """Test helpers for HTTP model-server providers: a recording mock transport."""
 
 import json
+from collections.abc import Callable
 
 import httpx
 import pytest
@@ -27,7 +28,12 @@ class Recorder:
         return [json.loads(r.content) for r in self.requests]
 
 
-def mock_http(recorder: Recorder, *, label: str = "test", **connection: object) -> ProviderHttp:
+def mock_http(
+    recorder: Callable[[httpx.Request], httpx.Response],
+    *,
+    label: str = "test",
+    **connection: object,
+) -> ProviderHttp:
     settings = HttpConnection.model_validate({"base_url": "http://models.test", **connection})
     return ProviderHttp(settings, label=label, transport=httpx.MockTransport(recorder))
 

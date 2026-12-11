@@ -60,12 +60,12 @@ class RemoteEmbedder(ABC):
             [self._document_prefix + text for text in texts[start : start + EMBED_BATCH_SIZE]]
             for start in range(0, len(texts), EMBED_BATCH_SIZE)
         ]
-        results = await asyncio.gather(*(self._embed(batch) for batch in batches))
+        results = await asyncio.gather(*(self._embed(batch, documents=True) for batch in batches))
         return [vector for result in results for vector in result]
 
     async def embed_query(self, text: str) -> list[float]:
         """Return the vector for a search query."""
-        (vector,) = await self._embed([self._query_prefix + text])
+        (vector,) = await self._embed([self._query_prefix + text], documents=False)
         return vector
 
     async def aclose(self) -> None:
@@ -73,11 +73,15 @@ class RemoteEmbedder(ABC):
         await self._http.aclose()
 
     @abstractmethod
-    async def _request(self, inputs: list[str]) -> list[list[float]]:
-        """Send one batch to the server and return its vectors in input order."""
+    async def _request(self, inputs: list[str], *, documents: bool) -> list[list[float]]:
+        """Send one batch to the server and return its vectors in input order.
 
-    async def _embed(self, inputs: list[str]) -> list[list[float]]:
-        vectors = await self._request(inputs)
+        ``documents`` is true for ingest batches and false for a search query, so a server
+        with request priorities can put questions ahead of a large upload.
+        """
+
+    async def _embed(self, inputs: list[str], *, documents: bool) -> list[list[float]]:
+        vectors = await self._request(inputs, documents=documents)
         if len(vectors) != len(inputs):
             raise ProviderError(
                 f"{self._http.label} returned {len(vectors)} vectors for {len(inputs)} texts"

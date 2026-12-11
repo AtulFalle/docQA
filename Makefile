@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help dev backend db-migrate db-migrate-dev seed js-check e2e format check lint-imports deps-check audit setup up down logs ps up-app ai-api worker lint fmt typecheck test test-unit eval-validate docker-build contracts contracts-check verify-observability verify-analytics bench-large clean
+.PHONY: up-vllm down-vllm verify-vllm help dev backend db-migrate db-migrate-dev seed js-check e2e format check lint-imports deps-check audit setup up down logs ps up-app ai-api worker lint fmt typecheck test test-unit eval-validate docker-build contracts contracts-check verify-observability verify-analytics bench-large clean
 
 COMPOSE = docker compose -f infra/docker/docker-compose.yml
 
@@ -34,6 +34,19 @@ bench-large: ## G1 benchmark: 100- and 5000-page PDFs, worker memory and through
 
 verify-observability: ## Check one request is traceable in Loki + Tempo (needs `make up-app`)
 	uv run python -I infra/scripts/verify_observability.py
+
+VLLM_ENV ?= infra/docker/vllm-small.env
+VLLM_COMPOSE = $(COMPOSE) --env-file $(VLLM_ENV) --profile vllm --profile vllm-embed --profile vllm-rerank
+up-vllm: ## Start the vLLM LLM, embedder and reranker one after another (small models: VLLM_ENV=infra/docker/vllm-small.env; needs an NVIDIA GPU)
+	$(VLLM_COMPOSE) up -d --wait vllm
+	$(VLLM_COMPOSE) up -d --wait vllm-embed
+	$(VLLM_COMPOSE) up -d --wait vllm-rerank
+
+down-vllm: ## Stop the vLLM servers (keeps the downloaded models)
+	$(VLLM_COMPOSE) stop vllm vllm-embed vllm-rerank
+
+verify-vllm: ## Smoke-check the vLLM servers: health, chat, cache_salt, stream, embeddings, rerank, metrics (needs `make up-vllm`)
+	uv run python -I infra/scripts/verify_vllm.py
 
 verify-analytics: ## Ask and rate through the backend; check Langfuse, Prometheus and Grafana (needs `make up-app` and `make seed`)
 	uv run python -I infra/scripts/verify_analytics.py

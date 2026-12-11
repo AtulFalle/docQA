@@ -127,7 +127,7 @@ class OpenAICompatLLM:
         else:
             if state.finish_reason is None:
                 raise ProviderUnavailableError(
-                    f"{_LABEL} stream ended before the reply was complete"
+                    f"{self._http.label} stream ended before the reply was complete"
                 )
         yield self._response(
             text="".join(state.pieces),
@@ -164,7 +164,7 @@ class OpenAICompatLLM:
             model=served,
             usage=Usage(
                 kind=UsageKind.GENERATION,
-                provider=_LABEL,
+                provider=self._http.label,
                 model=served,
                 input_tokens=usage.prompt_tokens,
                 output_tokens=usage.completion_tokens,

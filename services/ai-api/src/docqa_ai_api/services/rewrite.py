@@ -45,12 +45,16 @@ class QuestionRewriter:
         """Record which path a question took (G8.4)."""
         self.paths.add(1, {"path": "rewrite" if weak else "fast"})
 
-    async def rewrite(self, question: str) -> str | None:
-        """The rewritten question, or ``None`` when the model fails or changes nothing."""
+    async def rewrite(self, question: str, *, cache_scope: str = "") -> str | None:
+        """The rewritten question, or ``None`` when the model fails or changes nothing.
+
+        ``cache_scope`` (the tenant) keeps the model server's prompt cache per tenant.
+        """
         request = LLMRequest(
             messages=(Message(Role.SYSTEM, REWRITE_PROMPT), Message(Role.USER, question)),
             max_output_tokens=_MAX_OUTPUT_TOKENS,
             question=question,
+            cache_scope=cache_scope,
         )
         try:
             response = await self.llm.generate(request)
