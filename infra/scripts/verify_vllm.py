@@ -39,8 +39,9 @@ def _say(message: str, *, error: bool = False) -> None:
 class Server:
     """One vLLM server: its OpenAI base URL (ending in /v1) and API key."""
 
-    def __init__(self, base_url: str, api_key: str) -> None:
-        """Talk to ``base_url`` with ``api_key`` as the bearer token."""
+    def __init__(self, base_url: str, api_key: str, *, timeout: float = 300.0) -> None:
+        """Talk to ``base_url`` with ``api_key``; a request gives up after ``timeout`` seconds."""
+        self._timeout = timeout
         self.base_url = base_url.rstrip("/")
         self.root = self.base_url.removesuffix("/v1")
         self._api_key = api_key
@@ -58,7 +59,7 @@ class Server:
             },
         )
         try:
-            with urllib.request.urlopen(req, timeout=120) as resp:  # noqa: S310
+            with urllib.request.urlopen(req, timeout=self._timeout) as resp:  # noqa: S310
                 status, text = resp.status, resp.read().decode()
         except urllib.error.HTTPError as err:
             return err.code, err.read().decode(errors="replace")[:300]
@@ -225,6 +226,12 @@ def main() -> int:
     parser.add_argument("--rerank", default="http://localhost:8012/v1")
     parser.add_argument("--api-key", default="docqa-local-vllm")
     parser.add_argument("--wait", type=float, default=900.0, help="seconds to wait for health")
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=300.0,
+        help="seconds per request; the first one compiles GPU kernels and can be slow",
+    )
     parser.add_argument("--skip-llm", action="store_true")
     parser.add_argument("--skip-embed", action="store_true")
     parser.add_argument("--skip-rerank", action="store_true")
@@ -241,7 +248,8 @@ def main() -> int:
     ]
     passed = True
     for name, url in wanted:
-        passed &= run(server_checks(name, Server(url, args.api_key), args.wait))
+        server = Server(url, args.api_key, timeout=args.timeout)
+        passed &= run(server_checks(name, server, args.wait))
     _say("all vLLM checks passed" if passed else "some vLLM checks failed", error=not passed)
     return 0 if passed else 1
 
