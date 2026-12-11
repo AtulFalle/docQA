@@ -228,7 +228,7 @@ Every setting is an environment variable in `.env`; the defaults fit the 4 GB la
 | `VLLM_EXTRA_ARGS` | empty | any `vllm serve` flag, e.g. `--enforce-eager` if the laptop runs out of memory at start |
 | `VLLM_API_KEY` | `docqa-local-vllm` | a real secret when the port is reachable from other machines |
 
-**Try all three on a 4 GB laptop GPU** with small models (Qwen2.5-0.5B, nomic-embed, bge-reranker-base from `infra/docker/vllm-small.env`), then smoke-check them:
+**Try all three on a 4 GB laptop GPU** with small models (Qwen2.5-0.5B, nomic-embed, an ms-marco MiniLM reranker from `infra/docker/vllm-small.env`), then smoke-check them. They need about 3 GB free on the card (`nvidia-smi`): run `ollama stop` on loaded models and close GPU-heavy apps first. If vLLM reports `No available memory for the cache blocks`, raise that server's share or lower its `MAX_MODEL_LEN`.
 
 ```bash
 make up-vllm        # starts vllm, vllm-embed, vllm-rerank one after another, waits for each to be healthy
